@@ -5,7 +5,7 @@ import { ApiException } from '../comun/api-exception';
 import { Entrada, IdRutaPipe, cuerpoComoObjeto, textoQuery } from '../comun/entrada';
 import { UsuarioPresentado, UsuariosService } from './usuarios.service';
 
-/** Configuración de Recepción: pacientes, médicos y consulta de recepcionistas (UsuariosController.php). */
+/** Configuración de Recepción: pacientes, médicos, alta de personal y consulta de recepcionistas (UsuariosController.php). */
 @Roles('recepcionista')
 @Controller('usuarios')
 export class UsuariosController {
@@ -28,8 +28,8 @@ export class UsuariosController {
   }
 
   @Post()
-  async crear(@Body() cuerpo: unknown): Promise<{ usuario: UsuarioPresentado }> {
-    return { usuario: await this.servicio.crear(cuerpoComoObjeto(cuerpo)) };
+  async crear(@Body() cuerpo: unknown, @UsuarioActual() actor: UsuarioSesion): Promise<{ usuario: UsuarioPresentado }> {
+    return { usuario: await this.servicio.crear(cuerpoComoObjeto(cuerpo), actor.id_usuario) };
   }
 
   @Patch(':id')
@@ -47,6 +47,18 @@ export class UsuariosController {
   @HttpCode(200)
   async reactivar(@Param('id', IdRutaPipe) id: number): Promise<{ usuario: UsuarioPresentado }> {
     return { usuario: await this.servicio.reactivar(id) };
+  }
+
+  /**
+   * POST /api/usuarios/:id/eliminacion — elimina definitivamente un médico dado de baja y sin turnos.
+   * Va por POST, como la baja y la reactivación: DELETE sigue respondiendo 405.
+   */
+  @Post(':id/eliminacion')
+  @HttpCode(200)
+  async eliminar(@Param('id', IdRutaPipe) id: number, @UsuarioActual() actor: UsuarioSesion): Promise<{ eliminado: true }> {
+    await this.servicio.eliminar(id, actor.id_usuario);
+
+    return { eliminado: true };
   }
 
   @Post(':id/contrasena-provisoria')

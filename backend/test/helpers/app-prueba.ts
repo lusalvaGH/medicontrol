@@ -187,6 +187,13 @@ export class UsuariosTemporales {
        WHERE up.email LIKE ? OR um.email LIKE ?`,
       [dominio, dominio],
     );
+    // La auditoría impide borrar cuentas que figuran en ella: primero se quitan las filas de las temporales
+    await this.pool.execute(
+      `DELETE a FROM auditoria_usuarios a
+       LEFT JOIN usuarios ua ON ua.id_usuario = a.id_actor LEFT JOIN usuarios uf ON uf.id_usuario = a.id_usuario_afectado
+       WHERE ua.email LIKE ? OR uf.email LIKE ?`,
+      [dominio, dominio],
+    );
     await this.pool.execute('DELETE FROM usuarios WHERE email LIKE ?', [dominio]);
   }
 

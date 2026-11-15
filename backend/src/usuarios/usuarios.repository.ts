@@ -7,6 +7,9 @@ import type { DatosPerfilMedico, DatosPerfilPaciente, DatosPersona } from '../re
 /** El pool o una conexión con una transacción abierta. */
 export type Ejecutor = Pool | PoolConnection;
 
+/** Acciones que quedan en auditoria_usuarios. */
+export type AccionAuditoria = 'alta_usuario' | 'eliminacion_usuario';
+
 export interface FilaUsuario extends RowDataPacket {
   id_usuario: number;
   nombre: string;
@@ -156,13 +159,49 @@ export class UsuariosRepository {
    * Crea el usuario activo. El rol lo decide siempre quien llama, nunca un formulario.
    * provisoria: la contraseña la eligió otra persona (recepción) y hay que cambiarla al entrar.
    */
-  async insertar(db: Ejecutor, datos: DatosPersona, rol: 'medico' | 'paciente', hashContrasena: string, provisoria = false): Promise<number> {
+  async insertar(db: Ejecutor, datos: DatosPersona, rol: 'recepcionista' | 'medico' | 'paciente', hashContrasena: string, provisoria = false): Promise<number> {
     const [r] = await db.execute<ResultSetHeader>(
       "INSERT INTO usuarios (nombre, apellido, dni, email, contrasena, rol, estado, debe_cambiar_contrasena) VALUES (?, ?, ?, ?, ?, ?, 'activo', ?)",
       [datos.nombre, datos.apellido, datos.dni, datos.email, hashContrasena, rol, provisoria ? 1 : 0],
     );
 
     return r.insertId;
+  }
+
+  /**
+   * Deja constancia de una acción sobre una cuenta, dentro de la misma transacción, con una copia del
+   * nombre, el DNI y el correo de la cuenta (sigue legible si después se elimina). Nunca guarda contraseñas.
+   */
+  async registrarAuditoria(db: Ejecutor, accion: AccionAuditoria, idActor: number, idAfectado: number, rol: string, afectado: DatosPersona): Promise<void> {
+    await db.execute(
+      `INSERT INTO auditoria_usuarios (accion, id_actor, id_usuario_afectado, rol_asignado, afectado_nombre, afectado_dni, afectado_email)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [accion, idActor, idAfectado, rol, `${afectado.nombre} ${afectado.apellido}`.trim(), afectado.dni, afectado.email],
+    );
+  }
+
+  /** Bloquea la fila de la cuenta hasta el fin de la transacción y devuelve su rol y estado actuales. */
+  async bloquearParaEliminar(db: PoolConnection, idUsuario: number): Promise<{ rol: string; estado: string } | null> {
+    const [filas] = await db.execute<RowDataPacket[]>('SELECT rol, estado FROM usuarios WHERE id_usuario = ? FOR UPDATE', [idUsuario]);
+
+    return filas[0] ? { rol: String(filas[0].rol), estado: String(filas[0].estado) } : null;
+  }
+
+  /** Turnos de cualquier estado (también cancelados o atendidos) del médico de esa cuenta. */
+  async contarTurnosDeMedico(db: Ejecutor, idUsuario: number): Promise<number> {
+    const [filas] = await db.execute<RowDataPacket[]>(
+      'SELECT COUNT(*) AS n FROM turnos t INNER JOIN medicos m ON m.id_medico = t.id_medico WHERE m.id_usuario = ?',
+      [idUsuario],
+    );
+
+    return Number(filas[0].n);
+  }
+
+  /** Borra la cuenta; su perfil de médico se borra en cascada. Los turnos lo impiden (ON DELETE RESTRICT). */
+  async eliminar(db: PoolConnection, idUsuario: number): Promise<number> {
+    const [r] = await db.execute<ResultSetHeader>('DELETE FROM usuarios WHERE id_usuario = ?', [idUsuario]);
+
+    return r.affectedRows;
   }
 
   async insertarPerfilPaciente(db: Ejecutor, idUsuario: number, datos: DatosPerfilPaciente): Promise<void> {

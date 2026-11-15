@@ -76,6 +76,7 @@ describe('Gestión de usuarios (Configuración de Recepción)', () => {
       ['PATCH', `/api/usuarios/${paciente.id}`],
       ['POST', `/api/usuarios/${paciente.id}/baja`],
       ['POST', `/api/usuarios/${paciente.id}/reactivacion`],
+      ['POST', `/api/usuarios/${paciente.id}/eliminacion`],
       ['POST', `/api/usuarios/${paciente.id}/contrasena-provisoria`],
     ];
     const pedir = async (agente: Agente | null, metodo: string, ruta: string, token = true) => {
@@ -234,10 +235,49 @@ describe('Gestión de usuarios (Configuración de Recepción)', () => {
       expect((await login(request.agent(app.getHttpServer()), 'ana.alta' + DOMINIO_TEMPORAL, PROVISORIA)).status).toBe(200);
     });
 
-    it('no se pueden crear recepcionistas (403) y el rol debe ser válido (400)', async () => {
-      const r = await conToken(agRecep, 'post', '/api/usuarios', valido({ rol: 'recepcionista', dni: '94111224', email: 'x1' + DOMINIO_TEMPORAL }));
-      expect([r.status, r.body.error.codigo]).toEqual([403, 'SIN_PERMISO']);
-      for (const rol of ['administrador', ['medico'], ['paciente'], undefined]) {
+    it('el alta del médico queda en la auditoría: quién, a quién, con qué rol y sin contraseña', async () => {
+      const [filas] = await pool.query<any[]>(
+        'SELECT a.* FROM auditoria_usuarios a JOIN usuarios u ON u.id_usuario = a.id_usuario_afectado WHERE u.email = ?',
+        ['ana.alta' + DOMINIO_TEMPORAL],
+      );
+      expect(filas).toHaveLength(1);
+      expect(filas[0]).toMatchObject({ accion: 'alta_usuario', id_actor: recep.id, rol_asignado: 'medico' });
+      // Copia de los datos de la cuenta (migración 005), nunca la contraseña
+      expect(Object.keys(filas[0]).sort()).toEqual(['accion', 'afectado_dni', 'afectado_email', 'afectado_nombre', 'creado_en', 'id_actor', 'id_auditoria', 'id_usuario_afectado', 'rol_asignado']);
+      expect(filas[0]).toMatchObject({ afectado_nombre: "Ana María D'Alessandro", afectado_dni: '94111222', afectado_email: 'ana.alta' + DOMINIO_TEMPORAL });
+    });
+
+    it('alta de recepcionista: 201, sin perfil de médico ni paciente, contraseña provisoria y auditada', async () => {
+      const r = await conToken(
+        agRecep,
+        'post',
+        '/api/usuarios',
+        valido({ rol: 'recepcionista', dni: '94111224', email: 'Rita.Recep' + DOMINIO_TEMPORAL, especialidad: 'Ignorada', matricula: 'MN-9', telefono: '1', estado: 'inactivo' }),
+      );
+      expect(r.status).toBe(201);
+      expect(sinDatosSensibles(r.body, PROVISORIA)).toBe(true);
+      const id = r.body.data.usuario.id_usuario;
+      // Recepción no gestiona a otros recepcionistas: solo los consulta
+      expect(r.body.data.usuario).toMatchObject({ rol: 'recepcionista', estado: 'activo', gestionable: false });
+      const fila = await tmp.fila(id);
+      expect(fila).toMatchObject({ rol: 'recepcionista', estado: 'activo', debe_cambiar_contrasena: 1, especialidad: null, matricula: null, telefono: null, obra_social: null });
+      expect(compareSync(PROVISORIA, fila.contrasena)).toBe(true);
+      const [perfiles] = await pool.query<any[]>('SELECT (SELECT COUNT(*) FROM medicos WHERE id_usuario = ?) + (SELECT COUNT(*) FROM pacientes WHERE id_usuario = ?) AS n', [id, id]);
+      expect(Number(perfiles[0].n)).toBe(0);
+      const [auditoria] = await pool.query<any[]>('SELECT accion, id_actor, rol_asignado FROM auditoria_usuarios WHERE id_usuario_afectado = ?', [id]);
+      expect(auditoria).toEqual([{ accion: 'alta_usuario', id_actor: recep.id, rol_asignado: 'recepcionista' }]);
+      cuantosAntes += 1;
+    });
+
+    it('la recepcionista nueva entra, pero hasta cambiar la contraseña no puede usar la gestión', async () => {
+      const ag = request.agent(app.getHttpServer());
+      expect((await login(ag, 'rita.recep' + DOMINIO_TEMPORAL, PROVISORIA)).status).toBe(200);
+      const r = await ag.get('/api/usuarios').query({ tipo: 'personal' });
+      expect([r.status, r.body.error.codigo]).toEqual([403, 'CAMBIO_CONTRASENA_REQUERIDO']);
+    });
+
+    it('el rol debe ser de personal válido (400)', async () => {
+      for (const rol of ['administrador', ['medico'], ['paciente'], ['recepcionista'], 'Recepcionista', undefined]) {
         const r2 = await conToken(agRecep, 'post', '/api/usuarios', valido({ rol, dni: '94111225', email: 'x2' + DOMINIO_TEMPORAL }));
         expect([rol, r2.status, r2.body.error.campos?.rol]).toEqual([rol, 400, 'Elegí un tipo de usuario válido.']);
       }
@@ -274,8 +314,20 @@ describe('Gestión de usuarios (Configuración de Recepción)', () => {
       cuantosAntes += 1;
     });
 
-    it('los envíos rechazados no crearon usuarios', async () => {
+    it('una cuenta existente no se convierte en personal: el correo o DNI de un paciente da 409 y el paciente sigue igual', async () => {
+      const antes = await tmp.fila(paciente.id);
+      for (const rol of ['medico', 'recepcionista']) {
+        const r = await conToken(agRecep, 'post', '/api/usuarios', valido({ rol, especialidad: 'Prueba', dni: paciente.dni, email: paciente.email }));
+        expect([rol, r.status, r.body.error.codigo]).toEqual([rol, 409, 'DATO_DUPLICADO']);
+      }
+      expect(await tmp.fila(paciente.id)).toEqual(antes);
+    });
+
+    it('los envíos rechazados no crearon usuarios ni registros de auditoría', async () => {
       expect(await tmp.cantidad()).toBe(cuantosAntes);
+      // Altas aceptadas en este bloque: Ana (médica), Rita (recepcionista) y una de las simultáneas
+      const [filas] = await pool.query<any[]>('SELECT rol_asignado, COUNT(*) AS n FROM auditoria_usuarios WHERE id_actor = ? GROUP BY rol_asignado ORDER BY rol_asignado', [recep.id]);
+      expect(filas.map((f) => [f.rol_asignado, Number(f.n)])).toEqual([['recepcionista', 1], ['medico', 2]]);
     });
   });
 
@@ -432,6 +484,84 @@ describe('Gestión de usuarios (Configuración de Recepción)', () => {
       } finally {
         servicio.reloj = real;
       }
+    });
+  });
+
+  describe('eliminación de médicos (migración 005)', () => {
+    const eliminar = (ag: Agente, id: number) => conToken(ag, 'post', `/api/usuarios/${id}/eliminacion`);
+    const existe = async (id: number) => {
+      const [filas] = await pool.query<any[]>('SELECT (SELECT COUNT(*) FROM usuarios WHERE id_usuario = ?) AS u, (SELECT COUNT(*) FROM medicos WHERE id_usuario = ?) AS m', [id, id]);
+
+      return [Number(filas[0].u), Number(filas[0].m)];
+    };
+
+    it('un médico activo no se elimina: primero hay que darlo de baja (409)', async () => {
+      const m = await tmp.crearUsuario('medico', CLAVE);
+      const r = await eliminar(agRecep, m.id);
+      expect([r.status, r.body.error.codigo]).toEqual([409, 'BAJA_REQUERIDA']);
+      expect(await existe(m.id)).toEqual([1, 1]);
+    });
+
+    it('un médico dado de baja con turnos (de cualquier estado) no se elimina y conserva su historial', async () => {
+      const m = await tmp.crearUsuario('medico', CLAVE, { estado: 'inactivo' });
+      const p = await tmp.crearUsuario('paciente', CLAVE);
+      const turno = await tmp.agregarTurno(p, m, '2020-01-15', '10:00:00', 'cancelado');
+      const r = await eliminar(agRecep, m.id);
+      expect([r.status, r.body.error.codigo]).toEqual([409, 'TIENE_TURNOS']);
+      expect(r.body.error.mensaje).toContain('historial');
+      expect(await existe(m.id)).toEqual([1, 1]);
+      const [filas] = await pool.query<any[]>('SELECT COUNT(*) AS n FROM turnos WHERE id_turno = ?', [turno]);
+      expect(Number(filas[0].n)).toBe(1);
+      const [aud] = await pool.query<any[]>("SELECT COUNT(*) AS n FROM auditoria_usuarios WHERE accion = 'eliminacion_usuario' AND afectado_email = ?", [m.email]);
+      expect(Number(aud[0].n)).toBe(0);
+    });
+
+    it('un médico creado desde Configuración, dado de baja y sin turnos, se elimina y queda en la auditoría', async () => {
+      const alta = await conToken(agRecep, 'post', '/api/usuarios', valido({ rol: 'medico', especialidad: 'Prueba', dni: '94111260', email: 'borrable' + DOMINIO_TEMPORAL }));
+      expect(alta.status).toBe(201);
+      const id = alta.body.data.usuario.id_usuario;
+      expect((await conToken(agRecep, 'post', `/api/usuarios/${id}/baja`)).status).toBe(200);
+
+      const r = await eliminar(agRecep, id);
+      expect([r.status, r.body.data]).toEqual([200, { eliminado: true }]);
+      expect(await existe(id)).toEqual([0, 0]);
+      expect((await agRecep.get(`/api/usuarios/${id}`)).status).toBe(404);
+      // La auditoría sobrevive: la cuenta queda NULL y se conserva la copia de sus datos, sin contraseña
+      const [filas] = await pool.query<any[]>(
+        "SELECT accion, id_actor, id_usuario_afectado, rol_asignado, afectado_nombre, afectado_dni, afectado_email FROM auditoria_usuarios WHERE afectado_email = ? ORDER BY id_auditoria",
+        ['borrable' + DOMINIO_TEMPORAL],
+      );
+      expect(filas).toEqual([
+        { accion: 'alta_usuario', id_actor: recep.id, id_usuario_afectado: null, rol_asignado: 'medico', afectado_nombre: "Ana María D'Alessandro", afectado_dni: '94111260', afectado_email: 'borrable' + DOMINIO_TEMPORAL },
+        { accion: 'eliminacion_usuario', id_actor: recep.id, id_usuario_afectado: null, rol_asignado: 'medico', afectado_nombre: "Ana María D'Alessandro", afectado_dni: '94111260', afectado_email: 'borrable' + DOMINIO_TEMPORAL },
+      ]);
+      const [columnas] = await pool.query<any[]>("SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'auditoria_usuarios' AND column_name LIKE '%contrasena%'");
+      expect(Number(columnas[0].n)).toBe(0);
+      // Una segunda vez: ya no existe
+      expect((await eliminar(agRecep, id)).status).toBe(404);
+    });
+
+    it('pacientes, recepcionistas y la propia cuenta nunca se eliminan; un inexistente da 404', async () => {
+      const p = await tmp.crearUsuario('paciente', CLAVE, { estado: 'inactivo' });
+      const otra = await tmp.crearUsuario('recepcionista', CLAVE, { estado: 'inactivo' });
+      for (const u of [p, otra]) {
+        const r = await eliminar(agRecep, u.id);
+        expect([u.rol, r.status, r.body.error.codigo]).toEqual([u.rol, 403, 'SIN_PERMISO']);
+      }
+      expect((await eliminar(agRecep, recep.id)).body.error.mensaje).toBe('No podés eliminar tu propia cuenta.');
+      expect((await eliminar(agRecep, 999999)).status).toBe(404);
+      expect(await existe(p.id)).toEqual([1, 0]);
+      expect(await existe(otra.id)).toEqual([1, 0]);
+    });
+
+    it('médico y paciente no pueden eliminar cuentas (403) y sin CSRF tampoco', async () => {
+      const m = await tmp.crearUsuario('medico', CLAVE, { estado: 'inactivo' });
+      for (const ag of [agMedico, agPaciente]) {
+        expect((await eliminar(ag, m.id)).body.error.codigo).toBe('SIN_PERMISO');
+      }
+      const sinToken = await agRecep.post(`/api/usuarios/${m.id}/eliminacion`).send({});
+      expect([sinToken.status, sinToken.body.error.codigo]).toEqual([403, 'CSRF_INVALIDO']);
+      expect(await existe(m.id)).toEqual([1, 1]);
     });
   });
 

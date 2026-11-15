@@ -301,6 +301,9 @@ describe('Turnos', () => {
     });
 
     it('confirmado → en_curso → atendido, y las transiciones prohibidas responden 409', async () => {
+      // Un turno confirmado no vuelve a pendiente
+      const volver = await patch(idA, { fecha: dia2, hora: '08:00', estado: 'pendiente' });
+      expect([volver.status, (await filaTurno(idA)).estado]).toEqual([409, 'confirmado']);
       expect((await patch(idA, { fecha: dia2, hora: '08:00', estado: 'en_curso' })).body.data.turno.estado).toBe('en_curso');
       expect((await patch(idA, { fecha: dia2, hora: '08:00', estado: 'en_curso' })).body.data.sin_cambios).toBe(true);
       expect((await patch(idA, { fecha: dia1, hora: '08:00', estado: 'en_curso' })).body.error.mensaje).toBe('No se puede cambiar la fecha u hora de un turno «En curso».');
@@ -438,7 +441,7 @@ describe('Turnos', () => {
       const [filas] = await pool.query<any[]>('SELECT id_turno FROM turnos WHERE id_medico = ? AND fecha = ? ORDER BY hora, id_turno', [medico.perfil, dia1]);
       expect(r.body.data.turnos.map((t: { id_turno: number }) => t.id_turno)).toEqual(filas.map((f) => f.id_turno));
       expect(r.body.data.turnos[0]).toMatchObject({ hora: '08:00', notas_medicas: 'Nota de prueba' });
-      expect(Object.keys(r.body.data.turnos[0])).toEqual(['id_turno', 'fecha', 'hora', 'estado', 'motivo_consulta', 'notas_medicas', 'id_paciente', 'paciente', 'paciente_dni', 'obra_social', 'telefono']);
+      expect(Object.keys(r.body.data.turnos[0])).toEqual(['id_turno', 'fecha', 'hora', 'estado', 'motivo_consulta', 'notas_medicas', 'indicaciones_paciente', 'id_paciente', 'paciente', 'paciente_dni', 'obra_social', 'telefono']);
       const otro = await agOtroMedico.get('/api/medico/agenda').query({ fecha: dia1 });
       const propios = new Set(filas.map((f) => f.id_turno));
       expect(otro.body.data.turnos.length).toBeGreaterThan(0);
@@ -456,7 +459,7 @@ describe('Turnos', () => {
       expect(r.status).toBe(200);
       expect(r.body.data.turnos.map((t: { id_turno: number }) => t.id_turno)).toEqual(filas.map((f) => f.id_turno));
       expect(r.body.data.turnos.length).toBeGreaterThan(0);
-      expect(Object.keys(r.body.data.turnos[0])).toEqual(['id_turno', 'fecha', 'hora', 'estado', 'motivo_consulta', 'medico_nombre', 'medico_apellido', 'medico_especialidad']);
+      expect(Object.keys(r.body.data.turnos[0])).toEqual(['id_turno', 'fecha', 'hora', 'estado', 'motivo_consulta', 'indicaciones_paciente', 'medico_nombre', 'medico_apellido', 'medico_especialidad']);
       expect(JSON.stringify(r.body)).not.toMatch(/notas_medicas|Nota de prueba/);
     });
 
@@ -552,6 +555,126 @@ describe('Turnos', () => {
       expect((await agMedico.get(`/api/medico/pacientes/${sinTurnos.perfil}/historial`)).status).toBe(404);
       expect((await agRecep.get(`/api/medico/pacientes/${pacientes[0].perfil}/historial`)).status).toBe(403);
       expect((await agPaciente.get(`/api/medico/pacientes/${pacientes[0].perfil}/historial`)).status).toBe(403);
+    });
+  });
+
+  describe('indicaciones para el paciente (migración 004)', () => {
+    const dia4 = sumarDias(hoy, 26);
+    const NOTA = 'Nota interna privada de prueba';
+    const INDICACION = 'Ibuprofeno 400 mg cada 8 h por 3 días. Control en 2 semanas.';
+    let id: number;
+
+    const indicaciones = (ag: Agente, idTurno: number, valor: unknown) => conToken(ag, 'patch', `/api/medico/turnos/${idTurno}/indicaciones`, { indicaciones_paciente: valor });
+    const cambiarEstado = (idTurno: number, hora: string, estado: string) => conToken(agRecep, 'patch', `/api/turnos/${idTurno}`, { fecha: dia4, hora, estado });
+    const turnosDe = async (ag: Agente) => (await ag.get('/api/paciente/turnos')).body.data.turnos as Record<string, unknown>[];
+
+    beforeAll(async () => {
+      id = (await crearTurno({ id_paciente: pacientes[0].perfil, fecha: dia4, hora: '11:00' })).body.data.turno.id_turno;
+    });
+
+    it('en turnos Pendientes, Confirmados o Cancelados responde 409 y no guarda nada', async () => {
+      const r = await indicaciones(agMedico, id, INDICACION);
+      expect([r.status, r.body.error.codigo]).toEqual([409, 'INDICACIONES_NO_PERMITIDAS']);
+      expect((await cambiarEstado(id, '11:00', 'confirmado')).status).toBe(200);
+      expect((await indicaciones(agMedico, id, INDICACION)).status).toBe(409);
+      // Borrar tampoco se permite fuera de En curso o Atendido
+      expect((await indicaciones(agMedico, id, '')).status).toBe(409);
+
+      const cancelado = (await crearTurno({ id_paciente: pacientes[0].perfil, fecha: dia4, hora: '12:00' })).body.data.turno.id_turno;
+      expect((await conToken(agRecep, 'post', `/api/turnos/${cancelado}/cancelacion`)).status).toBe(200);
+      expect((await indicaciones(agMedico, cancelado, INDICACION)).status).toBe(409);
+      expect((await filaTurno(id)).indicaciones_paciente).toBeNull();
+      expect((await filaTurno(cancelado)).indicaciones_paciente).toBeNull();
+    });
+
+    it('En curso: el médico las escribe (sin espacios en los extremos) y el paciente todavía no las ve', async () => {
+      expect((await cambiarEstado(id, '11:00', 'en_curso')).status).toBe(200);
+      const ok = await indicaciones(agMedico, id, `  ${INDICACION}  `);
+      expect([ok.status, ok.body.data]).toEqual([200, { id_turno: id, indicaciones_paciente: INDICACION }]);
+      expect(await filaTurno(id)).toMatchObject({ indicaciones_paciente: INDICACION, notas_medicas: null });
+      const propio = (await turnosDe(agPaciente)).find((x) => x.id_turno === id);
+      expect(propio).toMatchObject({ estado: 'en_curso', indicaciones_paciente: null });
+    });
+
+    it('Atendido: el médico las edita; notas e indicaciones se guardan por separado', async () => {
+      expect((await cambiarEstado(id, '11:00', 'atendido')).status).toBe(200);
+      expect((await conToken(agMedico, 'patch', `/api/medico/turnos/${id}/notas`, { notas_medicas: NOTA })).status).toBe(200);
+      expect(await filaTurno(id)).toMatchObject({ notas_medicas: NOTA, indicaciones_paciente: INDICACION });
+
+      const editado = INDICACION + '\nReposo relativo.';
+      expect((await indicaciones(agMedico, id, editado)).status).toBe(200);
+      // Sin cambios también responde 200
+      expect((await indicaciones(agMedico, id, editado)).status).toBe(200);
+      expect(await filaTurno(id)).toMatchObject({ notas_medicas: NOTA, indicaciones_paciente: editado });
+
+      // Vacío las borra, sin tocar las notas; después se vuelven a cargar
+      expect((await indicaciones(agMedico, id, '   ')).body.data.indicaciones_paciente).toBeNull();
+      expect(await filaTurno(id)).toMatchObject({ notas_medicas: NOTA, indicaciones_paciente: null });
+      expect((await indicaciones(agMedico, id, null)).status).toBe(200);
+      expect((await indicaciones(agMedico, id, INDICACION)).status).toBe(200);
+    });
+
+    it('solo el médico del turno: otro médico 404; recepción y paciente 403; sin CSRF 403; datos inválidos 400', async () => {
+      const ajeno = await indicaciones(agOtroMedico, id, 'Intento ajeno');
+      expect([ajeno.status, ajeno.body.error.codigo]).toEqual([404, 'TURNO_NO_ENCONTRADO']);
+      expect((await indicaciones(agMedico, 999999, 'x')).status).toBe(404);
+      expect((await indicaciones(agRecep, id, 'x')).body.error.codigo).toBe('SIN_PERMISO');
+      expect((await indicaciones(agPaciente, id, 'x')).body.error.codigo).toBe('SIN_PERMISO');
+      const sinToken = await agMedico.patch(`/api/medico/turnos/${id}/indicaciones`).send({ indicaciones_paciente: 'x' });
+      expect([sinToken.status, sinToken.body.error.codigo]).toEqual([403, 'CSRF_INVALIDO']);
+      expect((await indicaciones(agMedico, id, 123)).status).toBe(400);
+      expect((await indicaciones(agMedico, id, ['x'])).status).toBe(400);
+      expect((await conToken(agMedico, 'patch', `/api/medico/turnos/${id}/indicaciones`, {})).status).toBe(400);
+      const largo = await indicaciones(agMedico, id, 'a'.repeat(5001));
+      expect([largo.status, largo.body.error.campos]).toEqual([400, { indicaciones_paciente: 'demasiado_largo' }]);
+      expect(await filaTurno(id)).toMatchObject({ notas_medicas: NOTA, indicaciones_paciente: INDICACION });
+    });
+
+    it('el paciente ve las indicaciones de su turno atendido, nunca las notas, y siguen después de volver a entrar', async () => {
+      const propio = (await turnosDe(agPaciente)).find((x) => x.id_turno === id);
+      expect(propio).toMatchObject({ estado: 'atendido', indicaciones_paciente: INDICACION });
+      // Sesión nueva del mismo paciente: la información persiste
+      const nuevaSesion = await sesionIniciada(app, pacientes[0].email, CLAVE);
+      const r = await nuevaSesion.get('/api/paciente/turnos');
+      expect(r.body.data.turnos.find((x: { id_turno: number }) => x.id_turno === id).indicaciones_paciente).toBe(INDICACION);
+      expect(JSON.stringify(r.body)).not.toMatch(/notas_medicas/);
+      expect(JSON.stringify(r.body)).not.toContain(NOTA);
+    });
+
+    it('en turnos que no están atendidos el paciente nunca recibe indicaciones, aunque estén guardadas', async () => {
+      const estados = ['pendiente', 'confirmado', 'en_curso', 'cancelado'];
+      const ids: number[] = [];
+      for (const [i, estado] of estados.entries()) {
+        const otro = (await crearTurno({ id_paciente: pacientes[0].perfil, fecha: dia4, hora: `${13 + i}:00` })).body.data.turno.id_turno;
+        // Se fuerza el caso en la base: la respuesta igual las tiene que omitir
+        await pool.query('UPDATE turnos SET estado = ?, indicaciones_paciente = ? WHERE id_turno = ?', [estado, 'Texto oculto ' + estado, otro]);
+        ids.push(otro);
+      }
+      const turnos = await turnosDe(agPaciente);
+      for (const otro of ids) {
+        expect(turnos.find((x) => x.id_turno === otro)?.indicaciones_paciente).toBeNull();
+      }
+      expect(JSON.stringify(turnos)).not.toContain('Texto oculto');
+    });
+
+    it('otro paciente no ve ese turno ni sus indicaciones', async () => {
+      const ag = await sesionIniciada(app, pacientes[1].email, CLAVE);
+      const r = await ag.get('/api/paciente/turnos').query({ id_paciente: pacientes[0].perfil });
+      expect(r.body.data.turnos.map((x: { id_turno: number }) => x.id_turno)).not.toContain(id);
+      expect(JSON.stringify(r.body)).not.toContain(INDICACION);
+    });
+
+    it('recepción no recibe notas ni indicaciones; el médico las ve en su agenda y en el historial', async () => {
+      const lista = await agRecep.get('/api/turnos').query({ fecha: dia4 });
+      const detalle = await agRecep.get(`/api/turnos/${id}`);
+      for (const cuerpo of [lista.body, detalle.body]) {
+        expect(JSON.stringify(cuerpo)).not.toMatch(/notas_medicas|indicaciones_paciente/);
+        expect(JSON.stringify(cuerpo)).not.toContain(INDICACION);
+      }
+      const agenda = await agMedico.get('/api/medico/agenda').query({ fecha: dia4 });
+      expect(agenda.body.data.turnos.find((x: { id_turno: number }) => x.id_turno === id)).toMatchObject({ notas_medicas: NOTA, indicaciones_paciente: INDICACION });
+      const historial = await agMedico.get(`/api/medico/pacientes/${pacientes[0].perfil}/historial`);
+      expect(historial.body.data.turnos.find((x: { id_turno: number }) => x.id_turno === id)).toMatchObject({ notas_medicas: NOTA, indicaciones_paciente: INDICACION });
     });
   });
 });

@@ -10,11 +10,16 @@ import { TurnosRepository } from './turnos.repository';
 
 /** Largo máximo de las notas médicas de un turno (la columna TEXT admite bastante más). */
 export const NOTAS_MAXIMO = 5000;
+/** Largo máximo de las indicaciones para el paciente. */
+export const INDICACIONES_MAXIMO = 5000;
+/** Estados en los que el médico puede escribir, editar o borrar las indicaciones para el paciente. */
+export const ESTADOS_CON_INDICACIONES = ['en_curso', 'atendido'] as const;
 
 /**
  * Turnos propios del médico y del paciente: las mismas consultas que panel/medico.php y
  * panel/paciente.php. El médico o paciente sale siempre de la sesión, nunca del pedido.
- * El médico además escribe las notas de sus turnos y ve el historial de sus pacientes con él.
+ * El médico además escribe las notas de sus turnos (privadas) y las indicaciones para el paciente,
+ * y ve el historial de sus pacientes con él. El paciente lee solo las indicaciones de sus turnos atendidos.
  */
 @Controller()
 export class MisTurnosController {
@@ -44,21 +49,33 @@ export class MisTurnosController {
   @Roles('medico')
   @Patch('medico/turnos/:id/notas')
   async guardarNotas(@UsuarioActual() usuario: UsuarioSesion, @Param('id', IdRutaPipe) idTurno: number, @Body() cuerpo: unknown) {
-    const valor = cuerpoComoObjeto(cuerpo).notas_medicas;
-    if (valor !== null && typeof valor !== 'string') {
-      throw new ApiException(400, 'DATOS_INVALIDOS', 'Las notas deben ser un texto.', { notas_medicas: 'invalido' });
-    }
-    const notas = phpTrim(valor ?? '');
-    if (mbStrlen(notas) > NOTAS_MAXIMO) {
-      throw new ApiException(400, 'DATOS_INVALIDOS', `Las notas no pueden superar los ${NOTAS_MAXIMO} caracteres.`, { notas_medicas: 'demasiado_largo' });
-    }
+    const notas = textoLibre(cuerpoComoObjeto(cuerpo).notas_medicas, 'notas_medicas', 'Las notas', NOTAS_MAXIMO);
     const idMedico = await this.exigirMedico(usuario);
-    const encontrado = (await this.turnos.guardarNotas(idTurno, idMedico, notas === '' ? null : notas)) > 0 || (await this.turnoDelMedico(idTurno, idMedico));
+    const encontrado = (await this.turnos.guardarNotas(idTurno, idMedico, notas)) > 0 || (await this.turnoDelMedico(idTurno, idMedico));
     if (!encontrado) {
       throw new ApiException(404, 'TURNO_NO_ENCONTRADO', 'Turno no encontrado.');
     }
 
-    return { id_turno: idTurno, notas_medicas: notas === '' ? null : notas };
+    return { id_turno: idTurno, notas_medicas: notas };
+  }
+
+  /**
+   * PATCH /api/medico/turnos/:id/indicaciones — {indicaciones_paciente}. Texto para el paciente
+   * (medicación, cuidados, controles), aparte de las notas privadas. Solo en turnos del médico de la
+   * sesión (otro médico o inexistente: 404) y solo En curso o Atendido (si no, 409). Vacío las borra.
+   */
+  @Roles('medico')
+  @Patch('medico/turnos/:id/indicaciones')
+  async guardarIndicaciones(@UsuarioActual() usuario: UsuarioSesion, @Param('id', IdRutaPipe) idTurno: number, @Body() cuerpo: unknown) {
+    const indicaciones = textoLibre(cuerpoComoObjeto(cuerpo).indicaciones_paciente, 'indicaciones_paciente', 'Las indicaciones', INDICACIONES_MAXIMO);
+    const idMedico = await this.exigirMedico(usuario);
+    this.exigirEstadoConIndicaciones(await this.turnos.estadoDeTurnoDelMedico(idTurno, idMedico));
+    if ((await this.turnos.guardarIndicaciones(idTurno, idMedico, ESTADOS_CON_INDICACIONES, indicaciones)) === 0) {
+      // Sin cambios en el texto o el estado cambió mientras tanto: se vuelve a comprobar
+      this.exigirEstadoConIndicaciones(await this.turnos.estadoDeTurnoDelMedico(idTurno, idMedico));
+    }
+
+    return { id_turno: idTurno, indicaciones_paciente: indicaciones };
   }
 
   /**
@@ -87,6 +104,15 @@ export class MisTurnosController {
     return idMedico;
   }
 
+  private exigirEstadoConIndicaciones(estado: string | null): void {
+    if (estado === null) {
+      throw new ApiException(404, 'TURNO_NO_ENCONTRADO', 'Turno no encontrado.');
+    }
+    if (!(ESTADOS_CON_INDICACIONES as readonly string[]).includes(estado)) {
+      throw new ApiException(409, 'INDICACIONES_NO_PERMITIDAS', 'Las indicaciones para el paciente solo se pueden cargar en turnos En curso o Atendidos.');
+    }
+  }
+
   /** Sin cambios en las notas, UPDATE puede informar 0 filas: se confirma que el turno sea de ese médico. */
   private turnoDelMedico(idTurno: number, idMedico: number): Promise<boolean> {
     return this.turnos.esTurnoDelMedico(idTurno, idMedico);
@@ -103,4 +129,18 @@ export class MisTurnosController {
 
     return { turnos: await this.turnos.turnosDelPaciente(idPaciente) };
   }
+}
+
+/** Texto libre opcional (notas o indicaciones): string o null, sin espacios en los extremos, con largo máximo. Vacío es null. */
+function textoLibre(valor: unknown, campo: string, nombre: string, maximo: number): string | null {
+  // Sin el campo (undefined) también es 400, igual que antes en las notas: borrar exige enviar "" o null
+  if (valor !== null && typeof valor !== 'string') {
+    throw new ApiException(400, 'DATOS_INVALIDOS', `${nombre} deben ser un texto.`, { [campo]: 'invalido' });
+  }
+  const texto = phpTrim(valor ?? '');
+  if (mbStrlen(texto) > maximo) {
+    throw new ApiException(400, 'DATOS_INVALIDOS', `${nombre} no pueden superar los ${maximo} caracteres.`, { [campo]: 'demasiado_largo' });
+  }
+
+  return texto === '' ? null : texto;
 }

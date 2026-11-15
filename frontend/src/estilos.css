@@ -419,6 +419,31 @@ a:focus-visible {
   margin: 0.25rem 0 0;
 }
 
+/* Indicaciones para el paciente: recuadro aparte, para que no se confundan con el motivo ni con las notas */
+.indicaciones-paciente {
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0.75rem;
+  border-left: 4px solid var(--primario);
+  border-radius: 6px;
+  background: var(--primario-sutil);
+  color: var(--primario-oscuro);
+}
+.indicaciones-paciente strong {
+  display: block;
+  font-size: 0.85rem;
+}
+.indicaciones-paciente p {
+  margin: 0.25rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.indicaciones-aviso {
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  background: var(--info-fondo);
+  color: var(--info-texto);
+}
+
 .resumen {
   display: flex;
   flex-wrap: wrap;

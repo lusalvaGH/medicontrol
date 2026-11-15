@@ -4,9 +4,11 @@ Sistema web para gestión hospitalaria, administración de turnos médicos y con
 
 Desarrollado con **PHP 8+**, **MySQL / MariaDB (PDO)** y diseño responsive moderno sin dependencias pesadas.
 
-> **Versión NestJS + React con Docker** (rama `feature/migracion-nestjs`): se instala sin XAMPP
-> siguiendo [docs/instalacion-docker.md](docs/instalacion-docker.md). Las instrucciones de abajo
-> corresponden a la versión PHP original.
+> **Versión NestJS + React con Docker** (rama `feature/cierre-final`): se instala sin XAMPP
+> siguiendo [docs/instalacion-docker.md](docs/instalacion-docker.md). Para probarla en otra
+> computadora están [docs/GUIA_INSTALACION_COMPANERO.md](docs/GUIA_INSTALACION_COMPANERO.md) y
+> [docs/GUIA_PRUEBAS_MANUALES_MEDICONTROL.md](docs/GUIA_PRUEBAS_MANUALES_MEDICONTROL.md).
+> Las instrucciones de abajo corresponden a la versión PHP original.
 
 ---
 
@@ -28,7 +30,7 @@ Cloná o copiá la carpeta del proyecto dentro del directorio `htdocs` de XAMPP:
 
 ```bash
 cd C:\xampp\htdocs
-git clone https://github.com/tu-usuario/medicontrol.git
+git clone https://github.com/lusalvaGH/medicontrol.git
 ```
 
 ---

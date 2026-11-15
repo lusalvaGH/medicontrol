@@ -1,6 +1,6 @@
 # MEDICONTROL: migración a NestJS
 
-**Rama:** `feature/migracion-nestjs`, creada desde `main` (`522472d`).
+**Ramas:** `feature/migracion-nestjs` (creada desde `main` en `522472d`) llevó las etapas 0 a 10 y se integró en `main` con el PR #6 (merge `39fce69`). El trabajo de cierre sigue en `feature/cierre-final`, creada desde `main` en `39fce69`: es la rama para instalar, probar y revisar.
 **Regla principal:** la versión PHP + Apache no se modifica y sigue siendo el respaldo funcional hasta que la nueva versión esté verificada.
 
 ## Estado por etapa
@@ -13,11 +13,24 @@
 | 3. Autenticación | Terminada (03/11/2026) | Login con las contraseñas existentes, logout, sesiones con cookie, CSRF, roles, huella de sesión, vencimiento por inactividad y límite de intentos |
 | 4. Usuarios y cuenta | Terminada (03/11/2026) | Cambio de la contraseña propia y Configuración de Recepción: listado, alta, modificación, baja lógica, reactivación y contraseña provisoria. Mismos casos que `tests/usuarios_gestion_test.php` y `tests/cuenta_contrasena_test.php` |
 | 5. Turnos | Terminada (04/11/2026) | Agenda, disponibilidad, alta, modificación y cancelación para recepción; agenda del médico y turnos del paciente (solo lectura). Mismos casos que `tests/api_escritura_test.php` y `tests/api_lectura_test.php` |
-| 6. Médico y paciente | Pendiente | |
-| 7. Frontend React | En progreso (04/11/2026), sin commit | Circuito de la demo completo: login, calendario de recepción (Día, Semana y Mes, como en PHP), alta y gestión de turnos, pacientes y médicos, registro público de pacientes, agenda del médico, turnos del paciente y cierre de sesión. Probado de punta a punta contra `medicontrol_demo` |
-| 8. Pruebas de integración | Preparadas, sin ejecutar | Casos nuevos para las reglas de la etapa 10. Se ejecutan contra una base descartable `medicontrol_test_<sufijo>` creada con `npm run preparar-base` |
-| 9. Docker y documentación | Archivos listos, sin probar | `compose.yaml`, Dockerfiles y guías. Necesita una computadora con Docker |
-| 10. Cierre y migración de datos | En progreso (09/11/2026), sin commit | Migraciones versionadas, importador de datos de PHP, cancelados que liberan el horario, sin turnos superpuestos del paciente, contraseña provisoria obligatoria, Mi cuenta con datos propios, notas e historial del médico. Ver [migracion-datos.md](migracion-datos.md) |
+| 6. Médico y paciente | Terminada (09/11/2026) | Agenda del médico con notas privadas e historial del paciente con ese médico; «Mis turnos» del paciente; indicaciones para el paciente (etapa 11) |
+| 7. Frontend React | Terminada, en `main` | Circuito completo: login, calendario de recepción (Día, Semana y Mes, como en PHP), alta y gestión de turnos, pacientes y personal, registro público de pacientes, Mi cuenta, agenda del médico, turnos del paciente y cierre de sesión |
+| 8. Pruebas automatizadas | Ejecutadas (14/11/2026) | 185 unitarias y 222 de integración del backend contra MariaDB 10.4.32 (base descartable `medicontrol_test_<sufijo>` creada con `npm run preparar-base`) y 83 del frontend. Todas pasan. Ver «Pruebas automatizadas» más abajo |
+| 9. Docker y documentación | Archivos listos; falta ejecutar Docker | `compose.yaml`, Dockerfiles y guías. La prueba con Docker se hace en otra computadora con [GUIA_INSTALACION_COMPANERO.md](GUIA_INSTALACION_COMPANERO.md) y [GUIA_PRUEBAS_MANUALES_MEDICONTROL.md](GUIA_PRUEBAS_MANUALES_MEDICONTROL.md) |
+| 10. Cierre y migración de datos | Terminada, en `main` (merge `39fce69`) | Migraciones versionadas, importador de datos de PHP, cancelados que liberan el horario, sin turnos superpuestos del paciente, contraseña provisoria obligatoria, Mi cuenta con datos propios, notas e historial del médico. Ver [migracion-datos.md](migracion-datos.md) |
+| 11. Cierre final (`feature/cierre-final`) | Implementada y probada (14/11/2026); falta la prueba manual con Docker | Alta de personal (médicos y recepcionistas) con contraseña provisoria y auditoría (migración 003); un turno confirmado no vuelve a pendiente; confirmación antes de marcar un turno como Atendido; un solo botón de detalle en la vista Día; indicaciones para el paciente separadas de las notas privadas (migración 004); Configuración sin el formulario de contraseña repetido; eliminación definitiva de médicos dados de baja y sin turnos, con auditoría (migración 005) |
+
+### Pruebas automatizadas
+
+Última ejecución completa: 14/11/2026, en `feature/cierre-final`, con MariaDB 10.4.32 y Node.js 24.
+
+| Conjunto | Cómo se ejecuta | Resultado |
+|---|---|---|
+| Unitarias del backend (`backend/src/**/*.spec.ts`) | `npx jest src` | 185 de 185 |
+| Integración del backend (`backend/test/*.spec.ts`) | `npx jest --runInBand` con `DB_NAME=medicontrol_test_<sufijo>` | 222 de 222 |
+| Frontend (`frontend/src/**/*.test.ts(x)`) | `npx vitest run` | 83 de 83 |
+| Tipos y compilación | `npx tsc --noEmit` y `npm run build` en `backend/` y `frontend/` | Sin errores |
+| Migraciones 003, 004 y 005 | Base nueva con `npm run preparar-base`, una segunda ejecución, y una copia de una base en versión 2 | Se aplican, se pueden repetir y no cambian datos |
 
 ## Cómo ejecutar el backend
 
@@ -137,19 +150,22 @@ Limitaciones:
 | `POST /api/cuenta/contrasena` | Cualquier rol, con CSRF | `{contrasena_actual, contrasena_nueva, contrasena_confirmacion}`. Cambia la contraseña propia |
 | `GET /api/usuarios` | Recepción | `?tipo=personal\|pacientes&buscar=&estado=todos\|activo\|inactivo&pagina=1`. De a 10 |
 | `GET /api/usuarios/:id` | Recepción | Detalle con los datos del perfil |
-| `POST /api/usuarios` | Recepción, con CSRF | Alta de médico (201). Con `rol: paciente` responde 403 `SIN_PERMISO`: los pacientes se registran solos con `POST /api/registro` |
+| `POST /api/usuarios` | Recepción, con CSRF | Alta de personal (201): `rol` `medico` (con especialidad y matrícula) o `recepcionista` (sin perfil). La contraseña es provisoria y el alta queda en `auditoria_usuarios`. Con `rol: paciente` responde 403 `SIN_PERMISO`: los pacientes se registran solos con `POST /api/registro` |
 | `PATCH /api/usuarios/:id` | Recepción, con CSRF | Datos personales y de perfil. No cambia rol, estado ni contraseña |
 | `POST /api/usuarios/:id/baja` | Recepción, con CSRF | Baja lógica |
 | `POST /api/usuarios/:id/reactivacion` | Recepción, con CSRF | Reactivación |
+| `POST /api/usuarios/:id/eliminacion` | Recepción, con CSRF | Eliminación definitiva de un **médico dado de baja y sin turnos**. Si sigue activo: 409 `BAJA_REQUERIDA`; si tiene turnos de cualquier estado: 409 `TIENE_TURNOS`; pacientes, recepcionistas y la propia cuenta: 403 |
 | `POST /api/usuarios/:id/contrasena-provisoria` | Recepción, con CSRF | `{contrasena, contrasena_confirmacion}` |
 
 Los datos de Mi cuenta (nombre, apellido, correo y rol) se leen con `GET /api/auth/me`.
 
 **Igual que en PHP:**
-- Recepción gestiona pacientes y médicos, pero **no crea pacientes**: cada paciente crea su cuenta en el registro público y recepción lo busca por DNI. Esto es una diferencia con PHP, donde Configuración sí da de alta pacientes. A otros recepcionistas solo los consulta (`gestionable: false`): no los crea, modifica, da de baja, reactiva ni les asigna contraseña. Tampoco puede hacerlo consigo misma.
+- Recepción gestiona pacientes y médicos, pero **no crea pacientes**: cada paciente crea su cuenta en el registro público y recepción lo busca por DNI. Esto es una diferencia con PHP, donde Configuración sí da de alta pacientes. A otros recepcionistas los consulta y puede crear cuentas nuevas de recepción, pero no los modifica, da de baja, reactiva ni les asigna contraseña (`gestionable: false`). Tampoco puede hacerlo consigo misma.
+- **Alta de personal (diferencia con PHP):** recepción crea cuentas nuevas de médico o recepcionista. Nunca convierte una cuenta existente: un paciente no pasa a ser personal (su correo o DNI dan 409 `DATO_DUPLICADO`) y el rol no se cambia. La contraseña inicial es provisoria (`debe_cambiar_contrasena = 1`): la cuenta nueva solo puede usar Mi cuenta hasta cambiarla. Cada alta se guarda en `auditoria_usuarios` (quién, a quién, rol y fecha, sin contraseña) dentro de la misma transacción: si algo falla no queda ni la cuenta ni el registro.
 - Las validaciones son las de la etapa 2, con los mismos mensajes y el mismo orden de errores. Correo o DNI repetidos: 409 `DATO_DUPLICADO`, sin distinguir mayúsculas en el correo.
 - El rol nunca sale del formulario, y en una modificación no se puede cambiar (403 `CAMBIO_ROL_NO_PERMITIDO`). Se ignoran el estado, la contraseña y el `id_usuario` enviados.
-- No hay borrado físico: `DELETE` responde 405. La baja es lógica, conserva el historial y cierra la sesión del usuario.
+- La baja es lógica, conserva el historial y cierra la sesión del usuario. `DELETE` sigue respondiendo 405.
+- **Eliminación definitiva (diferencia con PHP, migración 005):** solo para **médicos ya dados de baja que nunca tuvieron turnos** (por ejemplo, una cuenta creada por error), con `POST /api/usuarios/:id/eliminacion`. Si tiene turnos de cualquier estado, la cuenta no se elimina y queda dada de baja, para no perder historial clínico, notas ni indicaciones (además, la clave foránea de `turnos` lo impide). Se borran la cuenta y su perfil de médico. En la misma transacción, `auditoria_usuarios` guarda quién la eliminó, el rol y una copia del nombre, el DNI y el correo; los registros de auditoría de esa cuenta quedan con `id_usuario_afectado = NULL`. Pacientes y recepcionistas no se eliminan. En Configuración, el ícono de eliminar aparece al lado de «Reactivar», solo en médicos dados de baja, y pide confirmación.
 - No se da de baja a quien tiene turnos pendientes o confirmados futuros, o en curso de cualquier fecha (409 `TURNOS_SIN_RESOLVER`). La hora actual es la de la clínica.
 - El alta y la modificación se guardan en una transacción. Si dos envíos simultáneos usan el mismo correo o DNI, la restricción única de la base deja pasar uno solo.
 - Las contraseñas se guardan con bcrypt de costo 10 y prefijo `$2y$`, como `password_hash` de PHP. La versión PHP las verifica sin cambios.
@@ -170,7 +186,30 @@ Los datos de Mi cuenta (nombre, apellido, correo y rol) se leen con `GET /api/au
 
 **Funcionalidades que la versión PHP no tiene y se agregaron en la etapa 10:**
 - Edición de los datos personales propios desde Mi cuenta (`GET /api/cuenta` y `PATCH /api/cuenta/datos`). Cada persona edita su nombre, su apellido y su correo; el paciente, además, su contacto y su perfil. Cambiar el correo exige la contraseña actual, con el mismo límite de intentos que el cambio de contraseña. El DNI, el rol, el estado, la especialidad y la matrícula los sigue gestionando recepción.
-- Contraseña provisoria obligatoria: la que asigna recepción, y la del alta de un médico, marcan `debe_cambiar_contrasena`. Hasta cambiarla, el backend responde 403 `CAMBIO_CONTRASENA_REQUERIDO` en todas las rutas salvo `GET /auth/me`, `GET /auth/csrf`, `GET /cuenta`, `POST /cuenta/contrasena` y el cierre de sesión.
+- Contraseña provisoria obligatoria: la que asigna recepción con el ícono de llave, y la del alta de personal (médicos y recepcionistas), marcan `debe_cambiar_contrasena`. Hasta cambiarla, el backend responde 403 `CAMBIO_CONTRASENA_REQUERIDO` en todas las rutas salvo `GET /auth/me`, `GET /auth/csrf`, `GET /cuenta`, `POST /cuenta/contrasena` y el cierre de sesión.
+
+### Entrega de contraseñas provisorias
+
+Vale para las cuentas creadas desde Configuración («Agregar personal») y para la contraseña
+provisoria que recepción asigna con el ícono de llave. Las cuentas importadas desde la versión PHP
+siguen su propio procedimiento, en [migracion-datos.md](migracion-datos.md).
+
+**Qué hace el sistema:**
+- La contraseña la elige recepción en el formulario y viaja una sola vez al backend. La instalación con Docker de este repositorio todavía no configura HTTPS: en una instalación accesible desde otras computadoras hay que agregarlo antes de usar cuentas reales.
+- Se guarda solo cifrada (bcrypt). Nunca vuelve en una respuesta, no se escribe en los registros del servidor y no hay forma de consultarla después.
+- La cuenta queda con `debe_cambiar_contrasena = 1`: hasta elegir una contraseña propia solo puede usar «Mi cuenta». Al cambiarla, la provisoria deja de servir.
+- La auditoría (`auditoria_usuarios`) registra quién creó la cuenta, con qué rol y cuándo, nunca la contraseña.
+
+**Qué hace recepción:**
+1. Elige una contraseña provisoria nueva para cada cuenta: entre 8 y 72 caracteres, con letras y números (lo exige el sistema), sin datos personales (DNI, nombre, fecha de nacimiento) y sin repetir la de otra persona.
+2. La entrega **en persona** o por un **medio privado y seguro dirigido solo a esa persona** (por ejemplo, un mensaje directo a su número verificado o una llamada).
+3. **Nunca** la envía por chats grupales, canales compartidos, correos con copia a otras personas ni la deja escrita en papeles o carteleras a la vista.
+4. No la guarda en planillas, notas, capturas de pantalla, documentación del proyecto, tickets ni repositorios. Si la anotó para entregarla, destruye esa nota después.
+5. Le indica a la persona que **la cambie en su primer acceso**: el sistema la lleva directo a «Mi cuenta» y no la deja seguir hasta hacerlo.
+6. Si la contraseña se filtró o la persona no la recibió, asigna una provisoria nueva con el ícono de llave: la anterior deja de funcionar y se cierran las sesiones abiertas de esa cuenta.
+
+**Qué no se hace nunca:** escribir contraseñas en los registros (logs) del servidor o del
+navegador, en la documentación pública del repositorio ni en mensajes de commit.
 
 ### Registro público de pacientes
 
@@ -205,8 +244,10 @@ Los datos de Mi cuenta (nombre, apellido, correo y rol) se leen con `GET /api/au
 | `GET /api/medicos` | Recepción | Médicos activos |
 | `GET /api/pacientes?buscar=&limite=` | Recepción | Pacientes activos (de 1 a 100) |
 | `GET /api/medicos/:id/disponibilidad?fecha=` | Recepción | Los 19 horarios: libre, ocupado o pasado |
-| `GET /api/medico/agenda?fecha=` | Médico | Sus turnos del día (por defecto, hoy), con notas y teléfono del paciente |
-| `GET /api/paciente/turnos` | Paciente | Todos sus turnos, con los datos del médico |
+| `GET /api/medico/agenda?fecha=` | Médico | Sus turnos del día (por defecto, hoy), con notas, indicaciones para el paciente y teléfono del paciente |
+| `PATCH /api/medico/turnos/:id/notas` | Médico, con CSRF | `{notas_medicas}`. Notas privadas de un turno propio |
+| `PATCH /api/medico/turnos/:id/indicaciones` | Médico, con CSRF | `{indicaciones_paciente}`. Solo turnos propios **En curso** o **Atendidos** (si no, 409 `INDICACIONES_NO_PERMITIDAS`) |
+| `GET /api/paciente/turnos` | Paciente | Todos sus turnos, con los datos del médico y las indicaciones de los turnos atendidos |
 
 **Igual que en PHP:**
 - Las validaciones, los códigos y los mensajes son los de `TurnosService.php`, con las reglas de la etapa 2 (horarios permitidos, estados, transiciones y fecha futura en la hora de Argentina).
@@ -217,7 +258,13 @@ Los datos de Mi cuenta (nombre, apellido, correo y rol) se leen con `GET /api/au
   - **Horario de un turno cancelado:** queda libre y se puede volver a dar. En PHP seguía ocupado. El turno cancelado se conserva en el historial.
   - **Un paciente no puede tener dos turnos vigentes en la misma fecha y hora**, aunque sean con médicos distintos: 409 `PACIENTE_OCUPADO`, también al reprogramar. Lo garantiza `uk_paciente_horario_activo` aunque dos pedidos lleguen a la vez.
   - **Las tarjetas de totales** ("Turnos del día", "de la semana" y "del mes", y el total de la agenda del médico) cuentan solo los turnos vigentes. Los cancelados se muestran aparte.
+  - **Un turno confirmado no vuelve a pendiente:** desde «Confirmado» solo se puede pasar a «En curso» o cancelarlo (409 si se pide «Pendiente»). En PHP se podía volver.
   - **Notas médicas:** el médico las escribe con `PATCH /api/medico/turnos/:id/notas`, solo en sus turnos, igual que en `panel/medico.php`. Con `GET /api/medico/pacientes/:id/historial` ve los turnos de un paciente con él (no los de otros médicos).
+  - **Indicaciones para el paciente (migración 004):** texto aparte de las notas, en la columna `turnos.indicaciones_paciente` (medicación, cuidados, recomendaciones y controles). Reglas:
+    - Las escribe, edita o borra solo el médico del turno, con `PATCH /api/medico/turnos/:id/indicaciones`, y solo si el turno está **En curso** o **Atendido**. En Pendiente, Confirmado o Cancelado responde 409. Otro médico o un turno inexistente: 404. Texto de hasta 5000 caracteres; vacío o `null` las borra.
+    - El paciente las lee en `GET /api/paciente/turnos` **solo en sus turnos atendidos**: la consulta las devuelve con `CASE WHEN estado = 'atendido'`, así que en cualquier otro estado llegan como `null` aunque estén guardadas. El paciente sale de la sesión, nunca del pedido, y no tiene ninguna ruta para modificarlas.
+    - Las notas médicas siguen privadas: ninguna respuesta para el paciente las incluye. Recepción no recibe ni notas ni indicaciones.
+    - El médico ve ambas en su agenda y en el historial del paciente.
 - **Mes sin turnos:** el resumen devuelve `dias: []`, como `json_encode` de un array vacío en PHP.
 - **Turnos del médico y del paciente:** usan las mismas consultas que `panel/medico.php` y `panel/paciente.php`. El médico o el paciente sale de la sesión, nunca del pedido.
 
@@ -267,9 +314,9 @@ cd frontend; npm install; npm run dev
 | Agenda: vista Mes | Recepción | `GET /turnos/resumen?mes=`, `GET /turnos?fecha=` (turnos del día elegido), `GET /turnos/:id` (detalle), `POST /turnos/:id/cancelacion` |
 | Nuevo turno | Recepción | `GET /medicos`, `GET /medicos/:id/disponibilidad`, `GET /pacientes`, `POST /turnos` |
 | Pacientes: búsqueda por DNI, nombre o correo, y «Registrar turno» | Recepción | `GET /usuarios?tipo=pacientes`. «Registrar turno» abre Nuevo turno con `?dni=` y deja elegido al paciente. Recepción no crea pacientes |
-| Mi agenda | Médico | `GET /medico/agenda?fecha=`, `PATCH /medico/turnos/:id/notas`, `GET /medico/pacientes/:id/historial` |
-| Mis turnos | Paciente | `GET /paciente/turnos` |
-| Configuración del Sistema (`recepcionista_configuracion.php`) | Recepción | `POST /cuenta/contrasena`; `GET /usuarios`, `GET /usuarios/:id`, `POST /usuarios` (solo médicos), `PATCH /usuarios/:id`, `POST /usuarios/:id/baja`, `/reactivacion` y `/contrasena-provisoria`. Sin «Agregar paciente»: los pacientes se registran solos |
+| Mi agenda | Médico | `GET /medico/agenda?fecha=`, `PATCH /medico/turnos/:id/notas`, `PATCH /medico/turnos/:id/indicaciones`, `GET /medico/pacientes/:id/historial`. Botón «Agregar/Editar indicaciones» solo en turnos En curso o Atendidos, con el aviso de que el paciente las va a leer |
+| Mis turnos | Paciente | `GET /paciente/turnos`. En «Anteriores y cancelados», las indicaciones de cada turno atendido aparecen debajo del motivo, en un recuadro aparte y de solo lectura |
+| Configuración del Sistema (`recepcionista_configuracion.php`) | Recepción | `GET /usuarios`, `GET /usuarios/:id`, `POST /usuarios` (médicos y recepcionistas nuevos), `PATCH /usuarios/:id`, `POST /usuarios/:id/baja`, `/reactivacion` y `/contrasena-provisoria`. Sin «Agregar paciente»: los pacientes se registran solos |
 | Mi cuenta (`mi_cuenta.php`) | Todos | `GET /cuenta`, `PATCH /cuenta/datos`, `POST /cuenta/contrasena`. Con una contraseña provisoria, es la única pantalla disponible |
 | Cerrar sesión | Todos | `POST /auth/logout` |
 
@@ -307,6 +354,9 @@ En Día y Semana también hay un buscador, que ignora acentos y busca por pacien
 **Diferencias con las pantallas PHP:**
 - **Controles simulados:** no se reprodujeron «Imprimir comprobante», «Todos los clientes» (listaba personas inventadas), la ubicación fija «Consultorio 3» ni el arrastrar y soltar, que anunciaba una reprogramación sin guardarla. Los pacientes reales se consultan en la pantalla Pacientes.
 - **Confirmación de la cancelación:** se pide dentro de la misma ventana, no con el diálogo del navegador.
+- **Pasar un turno a «Atendido»:** como es el estado final, antes de guardar se pregunta en una ventana chica si se está seguro/a. «No, volver» o Escape cierran solo la pregunta.
+- **Un solo botón de detalle en la vista Día:** «Ver detalle breve», en el panel del paciente seleccionado.
+- **Configuración sin «Gestión de Seguridad»:** la contraseña propia se cambia solo en «Mi cuenta». En PHP, Configuración repetía ese formulario.
 - **Ventana «Modificar»:** marca los horarios ocupados y pasados con la disponibilidad real. La de PHP mostraba todos los horarios y dejaba que el backend rechazara.
 - **Filtro de especialidad de la vista Día:** sale de los turnos cargados. En PHP era una lista fija.
 - **Vista Mes:** no tiene buscador. En PHP oscurecía días según el número; la búsqueda por paciente o médico está en Día y Semana.

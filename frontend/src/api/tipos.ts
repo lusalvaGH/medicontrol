@@ -39,6 +39,7 @@ export interface TurnoHistorial {
   estado: EstadoTurno;
   motivo_consulta: string;
   notas_medicas: string | null;
+  indicaciones_paciente: string | null;
 }
 
 export interface ErrorRespuesta {
@@ -71,7 +72,10 @@ export interface TurnoAgendaMedico {
   hora: string;
   estado: EstadoTurno;
   motivo_consulta: string;
+  /** Privadas del médico: nunca se muestran al paciente. */
   notas_medicas: string | null;
+  /** Las lee el paciente en «Mis turnos» cuando el turno está atendido. */
+  indicaciones_paciente: string | null;
   id_paciente: number;
   paciente: string;
   paciente_dni: string;
@@ -85,6 +89,8 @@ export interface TurnoPaciente {
   hora: string;
   estado: EstadoTurno;
   motivo_consulta: string;
+  /** Solo en turnos atendidos (en los demás, null). Nunca incluye las notas médicas. */
+  indicaciones_paciente: string | null;
   medico_nombre: string;
   medico_apellido: string;
   medico_especialidad: string;
@@ -112,6 +118,9 @@ export interface PacienteCatalogo {
   dni: string;
   obra_social: string | null;
 }
+
+/** Roles que recepción puede dar a una cuenta nueva desde Configuración. */
+export type RolPersonal = 'medico' | 'recepcionista';
 
 export interface UsuarioGestion {
   id_usuario: number;

@@ -72,11 +72,6 @@ export function Agenda() {
         filtro={filtro}
         alFiltrar={setFiltro}
         especialidades={especialidadesDe(turnos)}
-        acciones={
-          <button type="button" className="boton boton-secundario" disabled={!elegido} onClick={() => setVentana('detalle')}>
-            📄 Detalle del turno
-          </button>
-        }
         navegacion={
           <div className="navegacion-fecha">
             <button type="button" className="boton boton-secundario" onClick={() => irAFecha(sumarDias(fecha, -1))} aria-label="Día anterior">

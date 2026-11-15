@@ -57,10 +57,12 @@ afterEach(() => {
 });
 
 describe('Configuración del Sistema', () => {
-  it('muestra las secciones de la pantalla PHP y la contraseña propia', async () => {
+  it('muestra la gestión de usuarios y los permisos, sin repetir el cambio de contraseña de Mi cuenta', async () => {
     montar();
     expect(await screen.findByRole('heading', { name: 'Configuración del Sistema' })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Gestión de Seguridad' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Gestión de Seguridad' })).toBeNull();
+    expect(screen.queryByLabelText('Contraseña actual')).toBeNull();
+    expect(screen.getByText(/Tu contraseña se cambia desde «Mi cuenta»/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Gestión de Usuarios y Médicos' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Roles y permisos' })).toBeTruthy();
     expect(await screen.findByText('Dr/a. Luis Gómez')).toBeTruthy();
@@ -106,11 +108,38 @@ describe('Configuración del Sistema', () => {
     expect(modificar.mock.calls[0][1]).not.toHaveProperty('contrasena');
   });
 
-  it('agrega un médico con su contraseña provisoria', async () => {
-    const crear = vi.spyOn(usuarios, 'crearMedico').mockResolvedValue({ usuario: persona() });
+  it('agrega un recepcionista: sin campos de médico y sin enviar la especialidad cargada antes', async () => {
+    const crear = vi.spyOn(usuarios, 'crearPersonal').mockResolvedValue({ usuario: persona() });
     montar();
-    fireEvent.click(await screen.findByRole('button', { name: 'Agregar médico' }));
-    const ventana = await screen.findByRole('dialog', { name: 'Agregar médico' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Agregar personal' }));
+    const ventana = await screen.findByRole('dialog', { name: 'Agregar personal' });
+    fireEvent.change(within(ventana).getByLabelText('Especialidad'), { target: { value: 'Pediatría' } });
+    fireEvent.change(within(ventana).getByLabelText('Tipo de cuenta'), { target: { value: 'recepcionista' } });
+    expect(within(ventana).queryByLabelText('Especialidad')).toBeNull();
+    expect(within(ventana).queryByLabelText('Matrícula (opcional)')).toBeNull();
+    for (const [etiqueta, valor] of [
+      ['Nombre', 'Rita'],
+      ['Apellido', 'Paz'],
+      ['DNI', '30222444'],
+      ['Correo electrónico', 'rita@demo.test'],
+      ['Contraseña provisoria', 'Provisoria2026'],
+      ['Repetir contraseña', 'Provisoria2026'],
+    ]) {
+      fireEvent.change(within(ventana).getByLabelText(etiqueta), { target: { value: valor } });
+    }
+    fireEvent.click(within(ventana).getByRole('button', { name: 'Guardar' }));
+
+    expect(await screen.findByText(/La cuenta de recepcionista se creó/)).toBeTruthy();
+    expect(crear).toHaveBeenCalledWith('recepcionista', expect.objectContaining({ nombre: 'Rita', email: 'rita@demo.test', contrasena: 'Provisoria2026' }));
+    expect(crear.mock.calls[0][1]).not.toHaveProperty('especialidad');
+  });
+
+  it('agrega un médico con su contraseña provisoria', async () => {
+    const crear = vi.spyOn(usuarios, 'crearPersonal').mockResolvedValue({ usuario: persona() });
+    montar();
+    fireEvent.click(await screen.findByRole('button', { name: 'Agregar personal' }));
+    const ventana = await screen.findByRole('dialog', { name: 'Agregar personal' });
+    expect((within(ventana).getByLabelText('Tipo de cuenta') as HTMLSelectElement).value).toBe('medico');
     for (const [etiqueta, valor] of [
       ['Nombre', 'Sofía'],
       ['Apellido', 'Ríos'],
@@ -124,8 +153,8 @@ describe('Configuración del Sistema', () => {
     }
     fireEvent.click(within(ventana).getByRole('button', { name: 'Guardar' }));
 
-    expect(await screen.findByText('El médico se registró correctamente.')).toBeTruthy();
-    expect(crear).toHaveBeenCalledWith(expect.objectContaining({ nombre: 'Sofía', especialidad: 'Pediatría', contrasena: 'Provisoria2026' }));
+    expect(await screen.findByText(/La cuenta de médico se creó/)).toBeTruthy();
+    expect(crear).toHaveBeenCalledWith('medico', expect.objectContaining({ nombre: 'Sofía', especialidad: 'Pediatría', contrasena: 'Provisoria2026' }));
   });
 
   it('confirma la baja antes de enviarla y muestra el rechazo del backend', async () => {
@@ -140,6 +169,45 @@ describe('Configuración del Sistema', () => {
 
     expect(await within(ventana).findByText('El médico tiene 2 turno(s) futuro(s) o en curso.')).toBeTruthy();
     expect(baja).toHaveBeenCalledWith(10);
+  });
+
+  it('eliminar aparece solo en médicos dados de baja, al lado de reactivar', async () => {
+    const inactivo = persona({ id_usuario: 20, nombre: 'Rosa', apellido: 'Paz', estado: 'inactivo' });
+    listar.mockImplementation(async (f: { tipo?: string }) => listado(f.tipo === 'pacientes' ? [paciente] : [persona(), inactivo, recepcionista]));
+    montar();
+    expect(await screen.findByRole('button', { name: 'Reactivar a Rosa Paz' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Eliminar la cuenta de Rosa Paz' })).toBeTruthy();
+    // Médico activo y recepcionista: sin eliminar
+    expect(screen.queryByRole('button', { name: 'Eliminar la cuenta de Luis Gómez' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Eliminar la cuenta de Elena Martínez' })).toBeNull();
+
+    // Un paciente dado de baja se puede reactivar, pero no eliminar
+    cleanup();
+    montar('/recepcion/configuracion?tipo=pacientes');
+    expect(await screen.findByRole('button', { name: 'Reactivar a Ana Paz' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Eliminar la cuenta de Ana Paz' })).toBeNull();
+  });
+
+  it('confirma la eliminación definitiva, muestra el rechazo del backend y después elimina', async () => {
+    const inactivo = persona({ id_usuario: 20, nombre: 'Rosa', apellido: 'Paz', estado: 'inactivo' });
+    listar.mockImplementation(async () => listado([inactivo]));
+    const eliminar = vi
+      .spyOn(usuarios, 'eliminar')
+      .mockRejectedValueOnce(new ErrorApi(409, 'TIENE_TURNOS', 'El médico tiene turnos en su historial: su cuenta no se puede eliminar para no perder ese historial. Queda dada de baja.'))
+      .mockResolvedValueOnce({ eliminado: true });
+    montar();
+    fireEvent.click(await screen.findByRole('button', { name: 'Eliminar la cuenta de Rosa Paz' }));
+    const ventana = await screen.findByRole('dialog', { name: 'Eliminar cuenta' });
+    expect(within(ventana).getByText(/no se puede deshacer/)).toBeTruthy();
+    expect(eliminar).not.toHaveBeenCalled();
+
+    fireEvent.click(within(ventana).getByRole('button', { name: 'Eliminar definitivamente' }));
+    expect(await within(ventana).findByText(/tiene turnos en su historial/)).toBeTruthy();
+    fireEvent.click(within(ventana).getByRole('button', { name: 'Eliminar definitivamente' }));
+
+    expect(await screen.findByText('La cuenta de Rosa Paz se eliminó.')).toBeTruthy();
+    expect(eliminar).toHaveBeenCalledWith(20);
+    expect(eliminar).toHaveBeenCalledTimes(2);
   });
 
   it('asigna una contraseña provisoria', async () => {

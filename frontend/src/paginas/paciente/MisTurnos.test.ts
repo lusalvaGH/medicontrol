@@ -8,6 +8,7 @@ const t = (id: number, fecha: string, hora: string, estado: TurnoPaciente['estad
   hora,
   estado,
   motivo_consulta: 'Control',
+  indicaciones_paciente: null,
   medico_nombre: 'Luis',
   medico_apellido: 'Gómez',
   medico_especialidad: 'Clínica',

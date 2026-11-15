@@ -1,27 +1,51 @@
 import { useId, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { misTurnos } from '../../api/servicios';
-import type { TurnoAgendaMedico } from '../../api/tipos';
+import type { EstadoTurno, TurnoAgendaMedico } from '../../api/tipos';
 import { Ventana } from '../../calendario/Ventana';
 import { Cargando, MensajeError, Vacio, mensajeDeError } from '../../componentes/Estados';
 import { EtiquetaEstado, ResumenEstados } from '../../componentes/Turnos';
 import { fechaLegible, hoyEnClinica, sumarDias } from '../../utilidades/fechas';
 import { useDatos } from '../../utilidades/useDatos';
 
-/** Mismo límite que el backend (NOTAS_MAXIMO en mis-turnos.controller.ts). */
+/** Mismos límites que el backend (NOTAS_MAXIMO e INDICACIONES_MAXIMO en mis-turnos.controller.ts). */
 const NOTAS_MAXIMO = 5000;
+const INDICACIONES_MAXIMO = 5000;
+/** Estados en los que se cargan indicaciones (ESTADOS_CON_INDICACIONES del backend, que vuelve a validarlo). */
+const ESTADOS_CON_INDICACIONES: readonly EstadoTurno[] = ['en_curso', 'atendido'];
+
+type Texto = 'notas' | 'indicaciones';
+const TEXTOS: Record<Texto, { titulo: string; etiqueta: string; ayuda: string; maximo: number; guardado: string }> = {
+  notas: {
+    titulo: 'Notas',
+    etiqueta: 'Notas médicas (privadas)',
+    ayuda: 'Las notas solo las ves vos: el paciente y recepción no las ven. Si dejás el texto vacío, se borran.',
+    maximo: NOTAS_MAXIMO,
+    guardado: 'Notas guardadas',
+  },
+  indicaciones: {
+    titulo: 'Indicaciones para el paciente',
+    etiqueta: 'Indicaciones para el paciente',
+    ayuda:
+      'El paciente va a leer este texto en «Mis turnos» cuando el turno esté Atendido: medicación y dosis, cuidados en casa, recomendaciones y próximos controles. No escribas acá notas internas. Si dejás el texto vacío, se borran.',
+    maximo: INDICACIONES_MAXIMO,
+    guardado: 'Indicaciones guardadas',
+  },
+};
 
 /**
  * Agenda del día del médico de la sesión (GET /api/medico/agenda), como panel/medico.php: los
  * turnos con los datos del paciente, las notas médicas de cada turno (las escribe solo este
- * médico) y el historial de cada paciente con este médico. Las notas no las ven recepción ni el paciente.
+ * médico), las indicaciones para el paciente (En curso o Atendido) y el historial de cada paciente
+ * con este médico. Las notas no las ven recepción ni el paciente; las indicaciones las lee el
+ * paciente en sus turnos atendidos.
  */
 export function AgendaMedico() {
   const [parametros, setParametros] = useSearchParams();
   const fecha = parametros.get('fecha') || hoyEnClinica();
   const { datos, error, cargando, recargar } = useDatos(() => misTurnos.agendaMedico(fecha), [fecha]);
   const irA = (nueva: string) => setParametros({ fecha: nueva });
-  const [notasDe, setNotasDe] = useState<TurnoAgendaMedico | null>(null);
+  const [editando, setEditando] = useState<{ turno: TurnoAgendaMedico; tipo: Texto } | null>(null);
   const [historialDe, setHistorialDe] = useState<TurnoAgendaMedico | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
 
@@ -81,15 +105,31 @@ export function AgendaMedico() {
                   <td data-etiqueta="Motivo y notas">
                     {t.motivo_consulta}
                     {t.notas_medicas && <p className="notas secundario">Notas: {t.notas_medicas}</p>}
+                    {t.indicaciones_paciente && <Indicaciones texto={t.indicaciones_paciente} />}
                   </td>
                   <td data-etiqueta="Estado">
                     <EtiquetaEstado estado={t.estado} />
                   </td>
                   <td data-etiqueta="Acciones">
                     <div className="fila">
-                      <button type="button" className="boton boton-secundario boton-chico" onClick={() => setNotasDe(t)} aria-label={`Notas del turno de ${t.paciente} a las ${t.hora}`}>
+                      <button
+                        type="button"
+                        className="boton boton-secundario boton-chico"
+                        onClick={() => setEditando({ turno: t, tipo: 'notas' })}
+                        aria-label={`Notas del turno de ${t.paciente} a las ${t.hora}`}
+                      >
                         {t.notas_medicas ? 'Editar notas' : 'Agregar notas'}
                       </button>
+                      {ESTADOS_CON_INDICACIONES.includes(t.estado) && (
+                        <button
+                          type="button"
+                          className="boton boton-secundario boton-chico"
+                          onClick={() => setEditando({ turno: t, tipo: 'indicaciones' })}
+                          aria-label={`Indicaciones para ${t.paciente} del turno de las ${t.hora}`}
+                        >
+                          {t.indicaciones_paciente ? 'Editar indicaciones' : 'Agregar indicaciones'}
+                        </button>
+                      )}
                       <button type="button" className="boton boton-secundario boton-chico" onClick={() => setHistorialDe(t)} aria-label={`Historial de ${t.paciente}`}>
                         Historial
                       </button>
@@ -102,13 +142,14 @@ export function AgendaMedico() {
         </>
       )}
 
-      {notasDe && (
-        <VentanaNotas
-          turno={notasDe}
-          alCerrar={() => setNotasDe(null)}
+      {editando && (
+        <VentanaTexto
+          turno={editando.turno}
+          tipo={editando.tipo}
+          alCerrar={() => setEditando(null)}
           alGuardar={() => {
-            setNotasDe(null);
-            setAviso(`Notas guardadas: ${notasDe.paciente} — ${notasDe.hora}.`);
+            setEditando(null);
+            setAviso(`${TEXTOS[editando.tipo].guardado}: ${editando.turno.paciente} — ${editando.turno.hora}.`);
             recargar();
           }}
         />
@@ -118,9 +159,21 @@ export function AgendaMedico() {
   );
 }
 
-function VentanaNotas({ turno, alCerrar, alGuardar }: { turno: TurnoAgendaMedico; alCerrar: () => void; alGuardar: () => void }) {
+/** Indicaciones para el paciente, con un estilo distinto del resto de la información. */
+function Indicaciones({ texto }: { texto: string }) {
+  return (
+    <div className="indicaciones-paciente">
+      <strong>Indicaciones para el paciente</strong>
+      <p>{texto}</p>
+    </div>
+  );
+}
+
+/** Ventana para las notas privadas o las indicaciones para el paciente: cada una se guarda en su propia ruta. */
+function VentanaTexto({ turno, tipo, alCerrar, alGuardar }: { turno: TurnoAgendaMedico; tipo: Texto; alCerrar: () => void; alGuardar: () => void }) {
   const idForm = useId();
-  const [notas, setNotas] = useState(turno.notas_medicas ?? '');
+  const config = TEXTOS[tipo];
+  const [texto, setTexto] = useState((tipo === 'notas' ? turno.notas_medicas : turno.indicaciones_paciente) ?? '');
   const [error, setError] = useState<unknown>(null);
   const [enviando, setEnviando] = useState(false);
 
@@ -129,7 +182,7 @@ function VentanaNotas({ turno, alCerrar, alGuardar }: { turno: TurnoAgendaMedico
     setEnviando(true);
     setError(null);
     try {
-      await misTurnos.guardarNotas(turno.id_turno, notas);
+      await (tipo === 'notas' ? misTurnos.guardarNotas(turno.id_turno, texto) : misTurnos.guardarIndicaciones(turno.id_turno, texto));
       alGuardar();
     } catch (e) {
       setError(e);
@@ -139,7 +192,7 @@ function VentanaNotas({ turno, alCerrar, alGuardar }: { turno: TurnoAgendaMedico
 
   return (
     <Ventana
-      titulo={`Notas · ${turno.paciente} · ${turno.hora}`}
+      titulo={`${config.titulo} · ${turno.paciente} · ${turno.hora}`}
       alCerrar={alCerrar}
       pie={
         <>
@@ -147,7 +200,7 @@ function VentanaNotas({ turno, alCerrar, alGuardar }: { turno: TurnoAgendaMedico
             Cancelar
           </button>
           <button type="submit" form={idForm} className="boton boton-primario" disabled={enviando}>
-            {enviando ? 'Guardando…' : 'Guardar notas'}
+            {enviando ? 'Guardando…' : tipo === 'notas' ? 'Guardar notas' : 'Guardar indicaciones'}
           </button>
         </>
       }
@@ -158,13 +211,14 @@ function VentanaNotas({ turno, alCerrar, alGuardar }: { turno: TurnoAgendaMedico
             {mensajeDeError(error)}
           </div>
         )}
-        <p className="secundario">Motivo: {turno.motivo_consulta}. Las notas solo las ves vos; si dejás el texto vacío, se borran.</p>
+        <p className="secundario">Motivo: {turno.motivo_consulta}.</p>
+        <p className={tipo === 'indicaciones' ? 'indicaciones-aviso' : 'secundario'}>{config.ayuda}</p>
         <label className="campo">
-          <span>Notas médicas</span>
-          <textarea rows={8} maxLength={NOTAS_MAXIMO} value={notas} onChange={(e) => setNotas(e.target.value)} disabled={enviando} />
+          <span>{config.etiqueta}</span>
+          <textarea rows={8} maxLength={config.maximo} value={texto} onChange={(e) => setTexto(e.target.value)} disabled={enviando} />
         </label>
         <p className="secundario">
-          {notas.length} / {NOTAS_MAXIMO}
+          {texto.length} / {config.maximo}
         </p>
       </form>
     </Ventana>
@@ -205,6 +259,7 @@ function VentanaHistorial({ turno, alCerrar }: { turno: TurnoAgendaMedico; alCer
                 <td data-etiqueta="Motivo y notas">
                   {h.motivo_consulta}
                   {h.notas_medicas && <p className="notas secundario">Notas: {h.notas_medicas}</p>}
+                  {h.indicaciones_paciente && <Indicaciones texto={h.indicaciones_paciente} />}
                 </td>
                 <td data-etiqueta="Estado">
                   <EtiquetaEstado estado={h.estado} />

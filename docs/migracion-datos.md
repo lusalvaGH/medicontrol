@@ -16,6 +16,9 @@ Sobre ese esquema inicial se aplican las **migraciones versionadas** de `backend
 |---|---|---|
 | 001 | `001_turnos_liberar_cancelados.sql` | Columna calculada `turnos.ocupa_horario` (1 si el turno está vigente, `NULL` si está cancelado). Reemplaza el índice único `uk_medico_fecha_hora` por `uk_medico_horario_activo` y agrega `uk_paciente_horario_activo`. Así un turno cancelado **libera su horario**, y un paciente **no puede tener dos turnos vigentes a la misma hora**, ni siquiera con médicos distintos |
 | 002 | `002_usuarios_cambio_contrasena.sql` | Columna `usuarios.debe_cambiar_contrasena` (0 por defecto). Marca las contraseñas provisorias, que hay que cambiar antes de usar el sistema |
+| 003 | `003_auditoria_usuarios.sql` | Tabla `auditoria_usuarios`: cada alta de personal hecha por recepción (quién la hizo, qué cuenta creó, con qué rol y cuándo). Nunca guarda contraseñas. Sus claves foráneas impiden borrar a mano una cuenta que figura en la auditoría |
+| 004 | `004_turnos_indicaciones_paciente.sql` | Columna `turnos.indicaciones_paciente` (texto, `NULL` por defecto): las indicaciones que el médico deja para el paciente. Es independiente de `notas_medicas`, que siguen privadas. La importación desde PHP no la completa (la base PHP no la tiene): los turnos importados quedan sin indicaciones |
+| 005 | `005_auditoria_eliminaciones.sql` | La auditoría sobrevive a la eliminación de un médico: `auditoria_usuarios.id_usuario_afectado` pasa a admitir `NULL` (clave foránea con `ON DELETE SET NULL`) y se agregan `afectado_nombre`, `afectado_dni` y `afectado_email`, una copia de los datos de la cuenta en el momento de la acción. No borra ni cambia datos existentes |
 
 Ninguna migración borra datos. Todas usan `IF EXISTS` / `IF NOT EXISTS`, así que se pueden repetir.
 

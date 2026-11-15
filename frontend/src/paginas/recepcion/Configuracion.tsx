@@ -2,17 +2,17 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'reac
 import { useSearchParams } from 'react-router-dom';
 import { ErrorApi } from '../../api/cliente';
 import { usuarios } from '../../api/servicios';
-import type { UsuarioGestion } from '../../api/tipos';
+import type { RolPersonal, UsuarioGestion } from '../../api/tipos';
 import { Ventana } from '../../calendario/Ventana';
 import { mensajeDeError } from '../../componentes/Estados';
-import { FormContrasena } from '../../componentes/FormContrasena';
-import { useUsuario } from '../../sesion/SesionContexto';
 import { hoyEnClinica } from '../../utilidades/fechas';
 import { useDatos } from '../../utilidades/useDatos';
 
 /**
  * «Configuración del Sistema» de recepción (panel/recepcionista_configuracion.php y configuracion.js):
- * cambio de la contraseña propia, gestión de médicos y pacientes, y la tabla de roles y permisos.
+ * gestión de médicos y pacientes, alta de personal (médicos y recepcionistas, siempre como cuentas
+ * nuevas) y la tabla de roles y permisos. La contraseña propia se cambia en «Mi cuenta», no acá
+ * (diferencia con PHP, donde esta pantalla repetía ese formulario).
  * Los permisos reales los controla el backend en cada pedido (Roles('recepcionista') y «gestionable»).
  * Diferencia con PHP: no hay «Agregar paciente», porque los pacientes crean su cuenta en el registro público.
  */
@@ -24,12 +24,13 @@ type Dialogo =
   | { tipo: 'usuario'; modo: 'edicion' | 'consulta'; usuario: UsuarioGestion }
   | { tipo: 'provisoria'; usuario: UsuarioGestion }
   | { tipo: 'estado'; usuario: UsuarioGestion; accion: 'baja' | 'reactivacion' }
+  | { tipo: 'eliminar'; usuario: UsuarioGestion }
   | null;
 
 const ROLES: Record<string, string> = { medico: 'Médico', recepcionista: 'Recepcionista', paciente: 'Paciente' };
 const nombreCompleto = (u: Pick<UsuarioGestion, 'nombre' | 'apellido'>) => `${u.nombre} ${u.apellido}`.trim();
 
-const ICONOS: Record<'ver' | 'editar' | 'clave' | 'baja' | 'reactivar', ReactNode> = {
+const ICONOS: Record<'ver' | 'editar' | 'clave' | 'baja' | 'reactivar' | 'eliminar', ReactNode> = {
   ver: (
     <>
       <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z" />
@@ -62,6 +63,15 @@ const ICONOS: Record<'ver' | 'editar' | 'clave' | 'baja' | 'reactivar', ReactNod
       <path d="M3 4v5h5" />
     </>
   ),
+  // Persona con una cruz: eliminar la cuenta (distinto del tacho de la baja)
+  eliminar: (
+    <>
+      <circle cx="9" cy="8" r="4" />
+      <path d="M2 21v-1a7 7 0 0 1 11.5-5.4" />
+      <path d="M17 15l5 5" />
+      <path d="M22 15l-5 5" />
+    </>
+  ),
 };
 
 function BotonIcono({ icono, titulo, alHacerClic, peligro = false }: { icono: keyof typeof ICONOS; titulo: string; alHacerClic: () => void; peligro?: boolean }) {
@@ -75,7 +85,6 @@ function BotonIcono({ icono, titulo, alHacerClic, peligro = false }: { icono: ke
 }
 
 export function Configuracion() {
-  const usuario = useUsuario();
   const [parametros, setParametros] = useSearchParams();
   const tipo: Tipo = parametros.get('tipo') === 'pacientes' ? 'pacientes' : 'personal';
   const [buscar, setBuscar] = useState('');
@@ -133,13 +142,9 @@ export function Configuracion() {
   return (
     <div className="cfg-contenido">
       <h1>Configuración del Sistema</h1>
-      <p className="cfg-subtitulo">Administrá la seguridad de tu cuenta y los perfiles de los usuarios del centro médico.</p>
+      <p className="cfg-subtitulo">Administrá los perfiles de los usuarios del centro médico. Tu contraseña se cambia desde «Mi cuenta».</p>
 
       <div className="cfg-grilla">
-        <div>
-          <FormContrasena email={usuario.email} />
-        </div>
-
         <section className="cfg-tarjeta" aria-labelledby="titulo-usuarios">
           <div className="cfg-usuarios-cabecera">
             <div>
@@ -148,7 +153,7 @@ export function Configuracion() {
             </div>
             {esPersonal && (
               <button type="button" className="cfg-boton" onClick={() => setDialogo({ tipo: 'usuario', modo: 'alta' })}>
-                Agregar médico
+                Agregar personal
               </button>
             )}
           </div>
@@ -262,11 +267,22 @@ export function Configuracion() {
                                 alHacerClic={() => setDialogo({ tipo: 'estado', usuario: u, accion: 'baja' })}
                               />
                             ) : (
-                              <BotonIcono
-                                icono="reactivar"
-                                titulo={`Reactivar a ${nombreCompleto(u)}`}
-                                alHacerClic={() => setDialogo({ tipo: 'estado', usuario: u, accion: 'reactivacion' })}
-                              />
+                              <>
+                                <BotonIcono
+                                  icono="reactivar"
+                                  titulo={`Reactivar a ${nombreCompleto(u)}`}
+                                  alHacerClic={() => setDialogo({ tipo: 'estado', usuario: u, accion: 'reactivacion' })}
+                                />
+                                {/* Solo médicos ya dados de baja; el backend además exige que no tengan turnos */}
+                                {u.rol === 'medico' && (
+                                  <BotonIcono
+                                    icono="eliminar"
+                                    titulo={`Eliminar la cuenta de ${nombreCompleto(u)}`}
+                                    peligro
+                                    alHacerClic={() => setDialogo({ tipo: 'eliminar', usuario: u })}
+                                  />
+                                )}
+                              </>
                             )}
                           </>
                         ) : (
@@ -317,8 +333,8 @@ export function Configuracion() {
               <tbody>
                 {[
                   ['Recepción', 'Pacientes', 'Consultar, modificar, dar de baja y reactivar (los pacientes crean su cuenta desde el registro)'],
-                  ['Recepción', 'Médicos', 'Consultar, crear, modificar, dar de baja y reactivar'],
-                  ['Recepción', 'Otros recepcionistas', 'Solo consultar'],
+                  ['Recepción', 'Médicos', 'Consultar, crear, modificar, dar de baja, reactivar y eliminar (solo dados de baja y sin turnos)'],
+                  ['Recepción', 'Otros recepcionistas', 'Consultar y crear cuentas nuevas'],
                   ['Todos los usuarios', 'Su propia cuenta', 'Cambiar su contraseña y editar su nombre y correo (el paciente, también su contacto)'],
                 ].map(([quien, sobre, permiso]) => (
                   <tr key={quien + sobre}>
@@ -350,6 +366,13 @@ export function Configuracion() {
           accion={dialogo.accion}
           alCerrar={() => setDialogo(null)}
           alGuardar={() => terminar(dialogo.accion === 'baja' ? 'El usuario se dio de baja.' : 'El usuario se reactivó.')}
+        />
+      )}
+      {dialogo?.tipo === 'eliminar' && (
+        <DialogoEliminar
+          usuario={dialogo.usuario}
+          alCerrar={() => setDialogo(null)}
+          alGuardar={() => terminar(`La cuenta de ${nombreCompleto(dialogo.usuario)} se eliminó.`)}
         />
       )}
     </div>
@@ -422,9 +445,11 @@ function DialogoUsuario({
   const idForm = useId();
   const idLista = useId();
   const existente = dialogo.modo === 'alta' ? null : dialogo.usuario;
-  const rol = existente ? existente.rol : 'medico';
+  // En el alta se elige el rol de la cuenta nueva; una cuenta existente nunca cambia de rol
+  const [rolAlta, setRolAlta] = useState<RolPersonal>('medico');
+  const rol = existente ? existente.rol : rolAlta;
   const soloLectura = dialogo.modo === 'consulta';
-  const campos = [
+  const campos: readonly string[] = [
     ...CAMPOS_COMUNES,
     ...(rol === 'medico' ? CAMPOS_MEDICO : []),
     ...(rol === 'paciente' ? CAMPOS_PACIENTE : []),
@@ -438,7 +463,7 @@ function DialogoUsuario({
   const errores = error instanceof ErrorApi ? error.campos : {};
 
   const titulo =
-    dialogo.modo === 'alta' ? 'Agregar médico' : `${dialogo.modo === 'edicion' ? 'Editar a ' : 'Datos de '}${nombreCompleto(dialogo.usuario)} (${ROLES[rol] ?? rol})`;
+    dialogo.modo === 'alta' ? 'Agregar personal' : `${dialogo.modo === 'edicion' ? 'Editar a ' : 'Datos de '}${nombreCompleto(dialogo.usuario)} (${ROLES[rol] ?? rol})`;
 
   const enviar = async (evento: FormEvent) => {
     evento.preventDefault();
@@ -449,8 +474,9 @@ function DialogoUsuario({
         await usuarios.modificar(existente.id_usuario, valores);
         alGuardar('Los datos se guardaron correctamente.');
       } else {
-        await usuarios.crearMedico(valores);
-        alGuardar('El médico se registró correctamente.');
+        // Solo los campos del rol elegido: si se cambió de Médico a Recepcionista no viaja la especialidad
+        await usuarios.crearPersonal(rolAlta, Object.fromEntries(campos.map((c) => [c, valores[c] ?? ''])));
+        alGuardar(`La cuenta de ${rolAlta === 'medico' ? 'médico' : 'recepcionista'} se creó. Deberá cambiar la contraseña provisoria al ingresar.`);
       }
     } catch (e) {
       setError(e);
@@ -494,6 +520,18 @@ function DialogoUsuario({
           </div>
         )}
         <div className="cfg-campos">
+          {dialogo.modo === 'alta' &&
+            campo('rol', 'Tipo de cuenta', {
+              ancho: true,
+              valor: rolAlta,
+              alCambiar: (v) => setRolAlta(v === 'recepcionista' ? 'recepcionista' : 'medico'),
+              children: (a11y) => (
+                <select {...a11y}>
+                  <option value="medico">Médico</option>
+                  <option value="recepcionista">Recepcionista</option>
+                </select>
+              ),
+            })}
           {campo('nombre', 'Nombre', { props: { maxLength: 80, required: true } })}
           {campo('apellido', 'Apellido', { props: { maxLength: 80, required: true } })}
           {campo('dni', 'DNI', { props: { maxLength: 20, inputMode: 'numeric', required: true } })}
@@ -534,6 +572,9 @@ function DialogoUsuario({
             <>
               {campo('contrasena', 'Contraseña provisoria', { props: { type: 'password', autoComplete: 'new-password' } })}
               {campo('contrasena_confirmacion', 'Repetir contraseña', { props: { type: 'password', autoComplete: 'new-password' } })}
+              <p className="cfg-ayuda cfg-campo-ancho">
+                La persona tendrá que cambiar esta contraseña al ingresar por primera vez. Los pacientes no se crean acá: se registran solos.
+              </p>
             </>
           )}
         </div>
@@ -649,6 +690,53 @@ function DialogoEstado({ usuario, accion, alCerrar, alGuardar }: { usuario: Usua
           ? `¿Dar de baja a ${nombreCompleto(usuario)}? No podrá iniciar sesión, pero sus datos y su historial de turnos se conservan.`
           : `¿Reactivar a ${nombreCompleto(usuario)}? Volverá a poder iniciar sesión.`}
       </p>
+      {error !== null && (
+        <div className="cfg-aviso es-error" role="alert">
+          {mensajeDeError(error)}
+        </div>
+      )}
+    </Ventana>
+  );
+}
+
+/** Confirmación de la eliminación definitiva. Los motivos de rechazo (turnos, sin baja) los da el backend. */
+function DialogoEliminar({ usuario, alCerrar, alGuardar }: { usuario: UsuarioGestion; alCerrar: () => void; alGuardar: () => void }) {
+  const [error, setError] = useState<unknown>(null);
+  const [enviando, setEnviando] = useState(false);
+
+  const confirmar = async () => {
+    setEnviando(true);
+    setError(null);
+    try {
+      await usuarios.eliminar(usuario.id_usuario);
+      alGuardar();
+    } catch (e) {
+      setError(e);
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <Ventana
+      titulo="Eliminar cuenta"
+      angosta
+      alCerrar={alCerrar}
+      pie={
+        <>
+          <button type="button" className="cfg-boton cfg-boton-secundario" onClick={alCerrar}>
+            Volver
+          </button>
+          <button type="button" className="cfg-boton cfg-boton-peligro" disabled={enviando} onClick={confirmar}>
+            Eliminar definitivamente
+          </button>
+        </>
+      }
+    >
+      <p>
+        ¿Eliminar definitivamente la cuenta de <strong>{nombreCompleto(usuario)}</strong>? Esta acción <strong>no se puede deshacer</strong>: la cuenta y
+        su perfil de médico se borran, y queda constancia en la auditoría.
+      </p>
+      <p className="cfg-ayuda">Solo se pueden eliminar médicos dados de baja que nunca tuvieron turnos. Si tiene historial, queda dado de baja.</p>
       {error !== null && (
         <div className="cfg-aviso es-error" role="alert">
           {mensajeDeError(error)}
