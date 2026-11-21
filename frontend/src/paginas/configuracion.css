@@ -24,7 +24,8 @@
 .cfg-oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .cfg-contenido h1 { font-size: 1.5rem; font-weight: 600; margin: 0; }
 .cfg-subtitulo { margin: 0 0 1.5rem; font-size: 0.875rem; color: var(--texto-suave); }
-.cfg-grilla { display: grid; grid-template-columns: minmax(280px, 4fr) minmax(0, 8fr); gap: 1.5rem; align-items: start; }
+/* Una sola columna: la contraseña propia se cambia en «Mi cuenta» */
+.cfg-grilla { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-items: start; }
 .cfg-tarjeta { background: var(--superficie); border: 1px solid var(--borde); border-radius: 12px; overflow: hidden; }
 .cfg-tarjeta h2 { font-size: 1.1rem; font-weight: 600; margin: 0; }
 .cfg-ayuda { font-size: 0.8rem; color: var(--texto-suave); margin: 0; }
@@ -91,9 +92,6 @@
 .cfg-campo-ancho { grid-column: 1 / -1; }
 .cfg-error { display: block; margin-top: 0.25rem; font-size: 0.75rem; font-weight: 600; color: var(--error-texto); }
 
-@media (max-width: 1100px) {
-  .cfg-grilla { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 760px) {
   .cfg-usuarios-cabecera, .cfg-filtros, .cfg-paginacion { padding-left: 1rem; padding-right: 1rem; }
   .cfg-aviso { margin-left: 1rem; margin-right: 1rem; }

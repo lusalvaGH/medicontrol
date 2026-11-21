@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
  */
 
 /** Versión de esquema que necesita este código. Subirla junto con cada migración nueva. */
-export const VERSION_ESQUEMA_REQUERIDA = 2;
+export const VERSION_ESQUEMA_REQUERIDA = 5;
 
 export interface Migracion {
   version: number;

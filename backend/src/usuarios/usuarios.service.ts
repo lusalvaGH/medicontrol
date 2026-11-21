@@ -41,7 +41,7 @@ const registroDuplicado = (): ApiException => new ApiException(409, 'REGISTRO_NO
 
 /**
  * Gestión de usuarios desde Configuración de Recepción (migrada de UsuariosService.php).
- * Recepción gestiona pacientes y médicos, y solo consulta a otros recepcionistas.
+ * Recepción gestiona pacientes y médicos, da de alta personal nuevo y solo consulta a otros recepcionistas.
  * Nunca se cambia un rol ni se borra un registro: las bajas son lógicas.
  */
 @Injectable()
@@ -80,18 +80,17 @@ export class UsuariosService {
   }
 
   /**
-   * Alta desde Configuración de Recepción: solo médicos. Los pacientes crean su propia cuenta en el
-   * registro público (registrarPaciente) y recepción los busca por DNI para gestionar sus turnos.
+   * Alta de personal desde Configuración de Recepción: médicos y recepcionistas, siempre como cuentas
+   * nuevas. Los pacientes crean su propia cuenta en el registro público (registrarPaciente) y recepción
+   * los busca por DNI. Una cuenta existente nunca cambia de rol, así que un paciente no pasa a ser personal.
+   * La contraseña inicial es provisoria y el alta queda en la auditoría, en la misma transacción.
    */
-  async crear(entrada: Entrada, ahora = new Date(this.reloj())): Promise<UsuarioPresentado> {
+  async crear(entrada: Entrada, idActor: number, ahora = new Date(this.reloj())): Promise<UsuarioPresentado> {
     const rol = typeof entrada.rol === 'string' ? entrada.rol : '';
-    if (rol === 'recepcionista') {
-      throw new ApiException(403, 'SIN_PERMISO', 'Recepción no puede crear otros recepcionistas.');
-    }
     if (rol === 'paciente') {
       throw new ApiException(403, 'SIN_PERMISO', 'Los pacientes crean su cuenta desde la pantalla de registro. Buscalos por DNI en Pacientes.');
     }
-    if (rol !== 'medico') {
+    if (rol !== 'medico' && rol !== 'recepcionista') {
       throw new ApiException(400, 'DATOS_INVALIDOS', 'Elegí un tipo de usuario válido.', { rol: 'Elegí un tipo de usuario válido.' });
     }
 
@@ -100,9 +99,12 @@ export class UsuariosService {
 
     const hash = await hashContrasena(datos.contrasena as string);
     const idUsuario = await this.enTransaccion(async (db) => {
-      // La contraseña del alta la eligió recepción: el médico la cambia al entrar por primera vez
+      // La contraseña del alta la eligió recepción: la cuenta nueva la cambia al entrar por primera vez
       const id = await this.usuarios.insertar(db, datos, rol, hash, true);
-      await this.usuarios.insertarPerfilMedico(db, id, datos as DatosPerfilMedico);
+      if (rol === 'medico') {
+        await this.usuarios.insertarPerfilMedico(db, id, datos as DatosPerfilMedico);
+      }
+      await this.usuarios.registrarAuditoria(db, 'alta_usuario', idActor, id, rol, datos);
 
       return id;
     });
@@ -192,6 +194,39 @@ export class UsuariosService {
     return this.detalle(idUsuario);
   }
 
+  /**
+   * Eliminación definitiva de la cuenta de un médico. Solo si ya está dado de baja y nunca tuvo turnos
+   * (de ningún estado): así no se pierde historial clínico. Pacientes y recepcionistas no se eliminan.
+   * La auditoría guarda quién lo hizo y una copia del nombre, DNI y correo, en la misma transacción.
+   */
+  async eliminar(idUsuario: number, idActor: number): Promise<void> {
+    if (idUsuario === idActor) {
+      throw new ApiException(403, 'SIN_PERMISO', 'No podés eliminar tu propia cuenta.');
+    }
+    const usuario = await this.exigirUsuario(idUsuario);
+    exigirEliminable(usuario.rol, usuario.estado);
+
+    await this.enTransaccion(async (db) => {
+      // Se vuelve a comprobar con la fila bloqueada: nadie la reactiva ni le da turnos en el medio
+      const actual = await this.usuarios.bloquearParaEliminar(db, idUsuario);
+      if (!actual) {
+        throw new ApiException(404, 'USUARIO_NO_ENCONTRADO', 'Usuario no encontrado.');
+      }
+      exigirEliminable(actual.rol, actual.estado);
+      if ((await this.usuarios.contarTurnosDeMedico(db, idUsuario)) > 0) {
+        throw conTurnos();
+      }
+
+      await this.usuarios.registrarAuditoria(db, 'eliminacion_usuario', idActor, idUsuario, actual.rol, usuario);
+      try {
+        await this.usuarios.eliminar(db, idUsuario);
+      } catch (error) {
+        // ER_ROW_IS_REFERENCED_2: un turno que llegó en el último momento lo frena la clave foránea
+        throw esReferenciado(error) ? conTurnos() : error;
+      }
+    });
+  }
+
   /** Asigna una contraseña provisoria. La huella de sesión cierra las sesiones abiertas de ese usuario. */
   async restablecerContrasena(idUsuario: number, idActor: number, entrada: Entrada): Promise<void> {
     if (idUsuario === idActor) {
@@ -252,9 +287,30 @@ export class UsuariosService {
   }
 }
 
-/** Valida persona, perfil del rol y, en las altas, la contraseña. Mismo orden de errores que PHP. */
-function validar(rol: RolGestionable, entrada: Entrada, hoy: string, conContrasena: boolean): Datos {
-  const partes: Validacion<object>[] = [validarPersona(entrada), rol === 'medico' ? validarPerfilMedico(entrada) : validarPerfilPaciente(entrada, hoy)];
+/** Solo médicos dados de baja: los pacientes y los recepcionistas nunca se eliminan desde la gestión. */
+function exigirEliminable(rol: string, estado: string): void {
+  if (rol !== 'medico') {
+    throw new ApiException(403, 'SIN_PERMISO', 'Solo se pueden eliminar cuentas de médicos.');
+  }
+  if (estado !== 'inactivo') {
+    throw new ApiException(409, 'BAJA_REQUERIDA', 'Primero hay que dar de baja la cuenta. Después se puede eliminar.');
+  }
+}
+
+const conTurnos = (): ApiException =>
+  new ApiException(409, 'TIENE_TURNOS', 'El médico tiene turnos en su historial: su cuenta no se puede eliminar para no perder ese historial. Queda dada de baja.');
+
+/** Error de MariaDB al borrar una fila que otra tabla todavía usa (ER_ROW_IS_REFERENCED_2). */
+function esReferenciado(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { errno?: unknown }).errno === 1451;
+}
+
+/** Valida persona, perfil del rol (recepción no tiene) y, en las altas, la contraseña. Mismo orden de errores que PHP. */
+function validar(rol: RolGestionable | 'recepcionista', entrada: Entrada, hoy: string, conContrasena: boolean): Datos {
+  const partes: Validacion<object>[] = [validarPersona(entrada)];
+  if (rol !== 'recepcionista') {
+    partes.push(rol === 'medico' ? validarPerfilMedico(entrada) : validarPerfilPaciente(entrada, hoy));
+  }
   if (conContrasena) {
     partes.push(validarContrasena(entrada));
   }

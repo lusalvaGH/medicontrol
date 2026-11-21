@@ -99,12 +99,18 @@ git clone https://github.com/lusalvaGH/medicontrol.git
 cd medicontrol
 ```
 
-## 5. Cambiar a la rama de la migración
+## 5. Cambiar a la rama de la versión NestJS + React
+
+La versión completa está en `feature/cierre-final` (incluye las migraciones `001_…` a `005_…`):
 
 ```powershell
-git switch feature/migracion-nestjs
+git fetch origin
+git switch feature/cierre-final
 git log -1 --oneline
 ```
+
+Si el proyecto ya estaba clonado de antes, después de cambiar de rama traé lo último con
+`git pull`.
 
 Desde acá, todos los comandos se ejecutan **dentro de la carpeta `medicontrol`**.
 

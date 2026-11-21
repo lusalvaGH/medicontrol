@@ -88,10 +88,60 @@ describe('Vista Día', () => {
     fireEvent.change(within(ventana).getByLabelText('Estado del turno'), { target: { value: 'confirmado' } });
     fireEvent.click(within(ventana).getByRole('button', { name: '✓ Guardar modificaciones' }));
 
+    // Pasar a Confirmado no pide confirmación
+    expect(screen.queryByRole('dialog', { name: 'Confirmar cambio de estado' })).toBeNull();
     await waitFor(() => expect(modificar).toHaveBeenCalledWith(7, { fecha: '2030-06-14', hora: '11:00', estado: 'confirmado' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(delDia).toHaveBeenCalledTimes(2);
     expect(screen.getByText(/Turno guardado: Ana Paz/)).toBeTruthy();
+  });
+
+  it('Atendido (estado final) se pregunta antes y se guarda solo al aceptar', async () => {
+    vi.spyOn(turnos, 'delDia').mockResolvedValue({ fecha: '2030-06-14', turnos: [turno({ estado: 'en_curso' })] });
+    const modificar = vi.spyOn(turnos, 'modificar').mockResolvedValue({ turno: turno({ estado: 'atendido' }), sin_cambios: false });
+    montarDia();
+    fireEvent.click(await screen.findByRole('button', { name: '✏️ Modificar este turno' }));
+    const ventana = await screen.findByRole('dialog', { name: '✏️ Modificar y ajustar turno' });
+    fireEvent.change(within(ventana).getByLabelText('Estado del turno'), { target: { value: 'atendido' } });
+
+    // «No, volver» y Escape cierran solo la pregunta, sin guardar
+    fireEvent.click(within(ventana).getByRole('button', { name: '✓ Guardar modificaciones' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Confirmar cambio de estado' })).getByRole('button', { name: 'No, volver' }));
+    expect(screen.queryByRole('dialog', { name: 'Confirmar cambio de estado' })).toBeNull();
+    fireEvent.click(within(ventana).getByRole('button', { name: '✓ Guardar modificaciones' }));
+    await screen.findByRole('dialog', { name: 'Confirmar cambio de estado' });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Confirmar cambio de estado' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: '✏️ Modificar y ajustar turno' })).toBeTruthy();
+    expect(modificar).not.toHaveBeenCalled();
+
+    fireEvent.click(within(ventana).getByRole('button', { name: '✓ Guardar modificaciones' }));
+    const pregunta = await screen.findByRole('dialog', { name: 'Confirmar cambio de estado' });
+    expect(within(pregunta).getByText(/Estás seguro\/a de cambiar el turno de/)).toBeTruthy();
+    fireEvent.click(within(pregunta).getByRole('button', { name: 'Sí, marcar como Atendido' }));
+    await waitFor(() => expect(modificar).toHaveBeenCalledWith(7, expect.objectContaining({ estado: 'atendido' })));
+  });
+
+  it('un turno confirmado no ofrece volver a Pendiente; pasar a En curso no pregunta', async () => {
+    vi.spyOn(turnos, 'delDia').mockResolvedValue({ fecha: '2030-06-14', turnos: [turno({ estado: 'confirmado' })] });
+    vi.spyOn(catalogo, 'disponibilidad').mockResolvedValue({ id_medico: 2, fecha: '2030-06-14', horarios: horarios([]) });
+    const modificar = vi.spyOn(turnos, 'modificar').mockResolvedValue({ turno: turno({ estado: 'en_curso' }), sin_cambios: false });
+    montarDia();
+    fireEvent.click(await screen.findByRole('button', { name: '✏️ Modificar este turno' }));
+    const ventana = await screen.findByRole('dialog', { name: '✏️ Modificar y ajustar turno' });
+    const opciones = within(within(ventana).getByLabelText('Estado del turno')).getAllByRole('option').map((o) => o.textContent);
+    expect(opciones).toEqual(['Confirmado', 'En curso']);
+    fireEvent.change(within(ventana).getByLabelText('Estado del turno'), { target: { value: 'en_curso' } });
+    fireEvent.click(within(ventana).getByRole('button', { name: '✓ Guardar modificaciones' }));
+    await waitFor(() => expect(modificar).toHaveBeenCalledWith(7, expect.objectContaining({ estado: 'en_curso' })));
+    expect(screen.queryByRole('dialog', { name: 'Confirmar cambio de estado' })).toBeNull();
+  });
+
+  it('la vista Día tiene un solo botón de detalle', async () => {
+    vi.spyOn(turnos, 'delDia').mockResolvedValue({ fecha: '2030-06-14', turnos: [turno()] });
+    montarDia();
+    await screen.findByRole('button', { name: '📄 Ver detalle breve' });
+    expect(screen.queryByRole('button', { name: /Detalle del turno/ })).toBeNull();
   });
 
   it('Cancelar pide confirmación en la misma ventana y muestra el error del backend', async () => {

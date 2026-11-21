@@ -11,6 +11,7 @@ import type {
   ListadoUsuarios,
   MedicoCatalogo,
   PacienteCatalogo,
+  RolPersonal,
   Turno,
   TurnoAgendaMedico,
   TurnoHistorial,
@@ -108,11 +109,13 @@ export const usuarios = {
   /** Pacientes y personal. Los pacientes no se crean desde recepción: se registran con auth.registrarPaciente. */
   listar: (filtro: FiltroUsuarios) => pedir<ListadoUsuarios>('GET', '/usuarios' + consulta({ ...filtro })),
   detalle: (id: number) => pedir<{ usuario: UsuarioGestion }>('GET', `/usuarios/${id}`),
-  /** Alta de médico (Configuración). El backend rechaza los pacientes y los recepcionistas. */
-  crearMedico: (datos: Record<string, string>) => pedir<{ usuario: UsuarioGestion }>('POST', '/usuarios', { ...datos, rol: 'medico' }),
+  /** Alta de personal (Configuración): cuenta nueva de médico o recepcionista. El backend rechaza los pacientes. */
+  crearPersonal: (rol: RolPersonal, datos: Record<string, string>) => pedir<{ usuario: UsuarioGestion }>('POST', '/usuarios', { ...datos, rol }),
   modificar: (id: number, datos: Record<string, string>) => pedir<{ usuario: UsuarioGestion }>('PATCH', `/usuarios/${id}`, datos),
   darDeBaja: (id: number) => pedir<{ usuario: UsuarioGestion }>('POST', `/usuarios/${id}/baja`),
   reactivar: (id: number) => pedir<{ usuario: UsuarioGestion }>('POST', `/usuarios/${id}/reactivacion`),
+  /** Elimina definitivamente un médico dado de baja y sin turnos. El backend rechaza cualquier otro caso. */
+  eliminar: (id: number) => pedir<{ eliminado: true }>('POST', `/usuarios/${id}/eliminacion`),
   contrasenaProvisoria: (id: number, contrasena: string, confirmacion: string) =>
     pedir<{ actualizada: true }>('POST', `/usuarios/${id}/contrasena-provisoria`, { contrasena, contrasena_confirmacion: confirmacion }),
 };
@@ -147,6 +150,9 @@ export const misTurnos = {
   /** Notas de un turno propio del médico. Un texto vacío las borra. */
   guardarNotas: (idTurno: number, notas: string) =>
     pedir<{ id_turno: number; notas_medicas: string | null }>('PATCH', `/medico/turnos/${idTurno}/notas`, { notas_medicas: notas }),
+  /** Indicaciones para el paciente (solo En curso o Atendido). Un texto vacío las borra. */
+  guardarIndicaciones: (idTurno: number, indicaciones: string) =>
+    pedir<{ id_turno: number; indicaciones_paciente: string | null }>('PATCH', `/medico/turnos/${idTurno}/indicaciones`, { indicaciones_paciente: indicaciones }),
   /** Turnos de un paciente con el médico de la sesión (nunca con otros médicos). */
   historial: (idPaciente: number) =>
     pedir<{ paciente: { id_paciente: number; paciente: string; paciente_dni: string; obra_social: string | null }; turnos: TurnoHistorial[] }>(

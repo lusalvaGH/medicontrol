@@ -58,7 +58,7 @@ describe('momento futuro (zona horaria de la clínica)', () => {
 describe('transiciones aprobadas', () => {
   const permitidas: Record<string, string[]> = {
     pendiente: ['confirmado', 'en_curso', 'cancelado'],
-    confirmado: ['pendiente', 'en_curso', 'cancelado'],
+    confirmado: ['en_curso', 'cancelado'],
     en_curso: ['atendido', 'confirmado'],
     atendido: [],
     cancelado: [],

@@ -35,7 +35,8 @@ export type EstadoTurno = keyof typeof TURNOS_ESTADOS;
 /** Estado actual => estados a los que puede pasar. 'atendido' y 'cancelado' son finales. */
 export const TURNOS_TRANSICIONES: Readonly<Record<EstadoTurno, readonly EstadoTurno[]>> = {
   pendiente: ['confirmado', 'en_curso', 'cancelado'],
-  confirmado: ['pendiente', 'en_curso', 'cancelado'],
+  // Un turno confirmado no vuelve a pendiente: ya pasó por ese estado (diferencia con PHP)
+  confirmado: ['en_curso', 'cancelado'],
   en_curso: ['atendido', 'confirmado'],
   atendido: [],
   cancelado: [],

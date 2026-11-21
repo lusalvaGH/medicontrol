@@ -92,12 +92,12 @@ reconoce, cerrá PowerShell, abrila de nuevo y comprobá que Docker Desktop est�
 
 ## 3. Descargar el proyecto
 
-Elegí dónde guardarlo (en este ejemplo, `Documentos`) y descargá directamente la rama de la
-migración:
+Elegí dónde guardarlo (en este ejemplo, `Documentos`) y descargá directamente la rama
+`feature/cierre-final`, que tiene la versión NestJS + React completa:
 
 ```powershell
 cd $HOME\Documents
-git clone --branch feature/migracion-nestjs https://github.com/lusalvaGH/medicontrol.git
+git clone --branch feature/cierre-final https://github.com/lusalvaGH/medicontrol.git
 cd medicontrol
 ```
 
@@ -108,9 +108,18 @@ git branch --show-current
 Test-Path compose.yaml, .env.example
 ```
 
-Tiene que mostrar `feature/migracion-nestjs` y dos veces `True`.
+Tiene que mostrar `feature/cierre-final` y dos veces `True`.
 
-> Si `git clone` dice `Remote branch feature/migracion-nestjs not found`, o `Test-Path`
+> **¿Ya tenías el proyecto clonado** de una prueba anterior (rama `feature/migracion-nestjs`)?
+> No hace falta volver a clonar. Dentro de la carpeta `medicontrol`:
+>
+> ```powershell
+> git fetch origin
+> git switch feature/cierre-final
+> git pull
+> ```
+
+> Si `git clone` dice `Remote branch feature/cierre-final not found`, o `Test-Path`
 > muestra `False`, la rama todavía no está publicada en GitHub con estos archivos. Avisale a
 > quien te pasó la guía.
 
@@ -344,7 +353,7 @@ Revisá que no aparezcan contraseñas antes de compartir esa salida.
 
 ```powershell
 # Una sola vez
-git clone --branch feature/migracion-nestjs https://github.com/lusalvaGH/medicontrol.git
+git clone --branch feature/cierre-final https://github.com/lusalvaGH/medicontrol.git
 cd medicontrol
 Copy-Item .env.example .env          # y completar las 3 claves
 docker compose up -d --build

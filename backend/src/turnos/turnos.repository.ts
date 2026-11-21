@@ -214,10 +214,13 @@ export class TurnosRepository {
     return filas[0] ? Number(filas[0].id_paciente) : null;
   }
 
-  /** Turnos de un día del médico, con sus notas y el teléfono del paciente (los ve solo ese médico). */
+  /**
+   * Turnos de un día del médico, con sus notas, las indicaciones para el paciente y el teléfono
+   * del paciente (los ve solo ese médico).
+   */
   async agendaDelMedico(idMedico: number, fecha: string) {
     const [filas] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT t.id_turno, t.fecha, t.hora, t.estado, t.motivo_consulta, t.notas_medicas, t.id_paciente,
+      `SELECT t.id_turno, t.fecha, t.hora, t.estado, t.motivo_consulta, t.notas_medicas, t.indicaciones_paciente, t.id_paciente,
               CONCAT(up.nombre, ' ', up.apellido) AS paciente, up.dni AS paciente_dni, p.obra_social, p.telefono
        FROM turnos t
        INNER JOIN pacientes p ON p.id_paciente = t.id_paciente
@@ -236,7 +239,7 @@ export class TurnosRepository {
    */
   async historialConMedico(idMedico: number, idPaciente: number) {
     const [filas] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT t.id_turno, t.fecha, t.hora, t.estado, t.motivo_consulta, t.notas_medicas
+      `SELECT t.id_turno, t.fecha, t.hora, t.estado, t.motivo_consulta, t.notas_medicas, t.indicaciones_paciente
        FROM turnos t
        WHERE t.id_medico = ? AND t.id_paciente = ?
        ORDER BY t.fecha DESC, t.hora DESC, t.id_turno DESC`,
@@ -270,10 +273,34 @@ export class TurnosRepository {
     return r.affectedRows;
   }
 
-  /** Turnos del paciente con los datos del médico (mismas columnas que vista_paciente_turnos). */
+  /** Estado de un turno solo si es de ese médico; null si no existe o es de otro médico. */
+  async estadoDeTurnoDelMedico(idTurno: number, idMedico: number): Promise<string | null> {
+    const [filas] = await this.pool.execute<RowDataPacket[]>('SELECT estado FROM turnos WHERE id_turno = ? AND id_medico = ? LIMIT 1', [idTurno, idMedico]);
+
+    return filas[0] ? String(filas[0].estado) : null;
+  }
+
+  /**
+   * Guarda las indicaciones para el paciente solo si el turno es de ese médico y sigue en un estado
+   * que lo permite (la condición va en el mismo UPDATE). Nunca toca las notas médicas.
+   */
+  async guardarIndicaciones(idTurno: number, idMedico: number, estados: readonly string[], indicaciones: string | null): Promise<number> {
+    const [r] = await this.pool.execute<ResultSetHeader>(
+      `UPDATE turnos SET indicaciones_paciente = ? WHERE id_turno = ? AND id_medico = ? AND estado IN (${estados.map(() => '?').join(', ')})`,
+      [indicaciones, idTurno, idMedico, ...estados],
+    );
+
+    return r.affectedRows;
+  }
+
+  /**
+   * Turnos del paciente con los datos del médico (mismas columnas que vista_paciente_turnos).
+   * Las indicaciones salen solo de los turnos atendidos; las notas médicas nunca se leen acá.
+   */
   async turnosDelPaciente(idPaciente: number) {
     const [filas] = await this.pool.execute<RowDataPacket[]>(
       `SELECT t.id_turno, t.fecha, t.hora, t.estado, t.motivo_consulta,
+              CASE WHEN t.estado = 'atendido' THEN t.indicaciones_paciente END AS indicaciones_paciente,
               um.nombre AS medico_nombre, um.apellido AS medico_apellido, m.especialidad AS medico_especialidad
        FROM turnos t
        INNER JOIN medicos m ON m.id_medico = t.id_medico
