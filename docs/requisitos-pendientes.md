@@ -70,7 +70,9 @@
 
 Las maquetas citadas que ya no están en el proyecto se pueden recuperar desde el commit `2285e40`.
 
-## Maquetas conservadas
+## Maquetas conservadas hasta la limpieza del repositorio
+
+Estas maquetas y la versión PHP original (las rutas `panel/*.php` que cita este documento) ya no están en el repositorio. Se pueden recuperar desde el commit `8643224`, por ejemplo con `git show 8643224:07-paciente-detalle.html`.
 
 | Maqueta | Requisitos que respalda |
 |---|---|
