@@ -1,14 +1,19 @@
 import { useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import type { Rol } from '../api/tipos';
 import { useSesion, useUsuario } from '../sesion/SesionContexto';
 
-const MENU: Record<Rol, { a: string; texto: string; conSubrutas?: boolean }[]> = {
+/** Nuevo turno no tiene ítem propio: se abre con «Registrar turno» desde la agenda o desde Pacientes. */
+const enNuevoTurno = (pathname: string) => pathname.startsWith('/recepcion/turnos/nuevo');
+const desdePacientes = (busqueda: URLSearchParams) => busqueda.get('origen') === 'pacientes';
+
+/** `tambien`: otras pantallas en las que el ítem queda marcado como activo. */
+const MENU: Record<Rol, { a: string; texto: string; conSubrutas?: boolean; tambien?: (pathname: string, busqueda: URLSearchParams) => boolean }[]> = {
   recepcionista: [
-    // Activo en Día, Semana y Mes
-    { a: '/recepcion/agenda', texto: 'Agenda', conSubrutas: true },
-    { a: '/recepcion/turnos/nuevo', texto: 'Nuevo turno' },
-    { a: '/recepcion/pacientes', texto: 'Pacientes' },
+    // Activo en Día, Semana y Mes, y en Nuevo turno abierto desde la agenda
+    { a: '/recepcion/agenda', texto: 'Agenda', conSubrutas: true, tambien: (p, b) => enNuevoTurno(p) && !desdePacientes(b) },
+    // Activo también en Nuevo turno abierto desde Pacientes
+    { a: '/recepcion/pacientes', texto: 'Pacientes', tambien: (p, b) => enNuevoTurno(p) && desdePacientes(b) },
     { a: '/recepcion/configuracion', texto: 'Configuración' },
     { a: '/mi-cuenta', texto: 'Mi cuenta' },
   ],
@@ -32,6 +37,8 @@ export function Marco() {
   const navegar = useNavigate();
   const [cerrando, setCerrando] = useState(false);
   const [menuAbierto, setMenuAbierto] = useState(false);
+  const { pathname, search } = useLocation();
+  const busqueda = new URLSearchParams(search);
 
   const salir = async () => {
     setCerrando(true);
@@ -56,7 +63,13 @@ export function Marco() {
         </div>
         <nav id="menu-principal" className={`menu ${menuAbierto ? 'menu-abierto' : ''}`} aria-label="Principal">
           {MENU[usuario.rol].map((item) => (
-            <NavLink key={item.a} to={item.a} end={!item.conSubrutas} onClick={() => setMenuAbierto(false)}>
+            <NavLink
+              key={item.a}
+              to={item.a}
+              end={!item.conSubrutas}
+              className={({ isActive }) => (isActive || item.tambien?.(pathname, busqueda) ? 'active' : undefined)}
+              onClick={() => setMenuAbierto(false)}
+            >
               {item.texto}
             </NavLink>
           ))}

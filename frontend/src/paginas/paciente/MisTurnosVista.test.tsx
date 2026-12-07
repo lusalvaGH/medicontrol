@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { misTurnos } from '../../api/servicios';
 import type { TurnoPaciente } from '../../api/tipos';
@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 describe('Mis turnos: indicaciones del médico', () => {
-  it('se muestran debajo del motivo, solo en turnos atendidos y sin controles para editar', async () => {
+  it('la tabla no repite el motivo ni las indicaciones: quedan solo en «Ver detalle»', async () => {
     vi.spyOn(misTurnos, 'delPaciente').mockResolvedValue({
       turnos: [
         turno({ id_turno: 1, indicaciones_paciente: 'Ibuprofeno 400 mg cada 8 h.\nControl en 2 semanas.' }),
@@ -33,25 +33,55 @@ describe('Mis turnos: indicaciones del médico', () => {
       ],
     });
     render(<MisTurnos />);
+    await screen.findAllByRole('button', { name: /^Ver detalle del turno/ });
 
-    const texto = await screen.findByText(/Ibuprofeno 400 mg cada 8 h\./);
-    const recuadro = texto.closest('.indicaciones-paciente') as HTMLElement;
-    expect(recuadro).toBeTruthy();
-    expect(within(recuadro).getByText('Indicaciones del médico')).toBeTruthy();
-    // Va en la misma celda que el motivo
-    expect(recuadro.closest('td')?.textContent).toContain('Dolor de cabeza');
-    expect(screen.queryByText('No debería verse.')).toBeNull();
-    // Un turno atendido sin indicaciones no muestra el recuadro
-    expect(document.querySelectorAll('.indicaciones-paciente')).toHaveLength(1);
-    // Solo lectura: la pantalla no tiene campos ni botones de edición
+    expect(screen.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Fecha', 'Hora', 'Médico', 'Estado', 'Detalle']);
+    for (const texto of ['Dolor de cabeza', 'Chequeo', /Ibuprofeno/, 'No debería verse.']) {
+      expect(screen.queryByText(texto)).toBeNull();
+    }
+    expect(document.querySelectorAll('.indicaciones-paciente')).toHaveLength(0);
+    // Solo lectura: sin campos de edición; los únicos botones son «Ver detalle», uno por turno
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
-    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Ver detalle', 'Ver detalle', 'Ver detalle']);
+  });
+
+  it('«Ver detalle» abre el turno con las indicaciones en letra grande y se cierra sin cambiar nada', async () => {
+    vi.spyOn(misTurnos, 'delPaciente').mockResolvedValue({ turnos: [turno({ indicaciones_paciente: 'Ibuprofeno 400 mg cada 8 h.\nControl en 2 semanas.' })] });
+    render(<MisTurnos />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver detalle del turno del mar 10/03/2020 a las 09:00' }));
+
+    const ventana = screen.getByRole('dialog', { name: 'Detalle del turno' });
+    expect(within(ventana).getByText(/Martes 10 de marzo de 2020 — 09:00/)).toBeTruthy();
+    expect(within(ventana).getByText('Dolor de cabeza')).toBeTruthy();
+    expect(within(ventana).getByText(/Maria Garcia/)).toBeTruthy();
+    const recuadro = within(ventana).getByText(/Ibuprofeno 400 mg cada 8 h\./).closest('.indicaciones-grande');
+    expect(recuadro).toBeTruthy();
+    // Solo lectura también en el detalle
+    expect(within(ventana).queryAllByRole('textbox')).toHaveLength(0);
+
+    fireEvent.click(within(ventana).getByRole('button', { name: 'Volver' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each([
+    ['atendido sin indicaciones', { estado: 'atendido' as const }, 'Tu médico todavía no cargó indicaciones para este turno.'],
+    ['cancelado (aunque llegara texto)', { estado: 'cancelado' as const, indicaciones_paciente: 'No debería verse.' }, 'Este turno fue cancelado: no tiene indicaciones.'],
+    ['pendiente', { estado: 'pendiente' as const, fecha: '2099-01-05' }, 'Las indicaciones de tu médico aparecen acá cuando el turno está Atendido.'],
+  ])('detalle de un turno %s explica por qué no hay indicaciones', async (_caso, extra, mensaje) => {
+    vi.spyOn(misTurnos, 'delPaciente').mockResolvedValue({ turnos: [turno(extra)] });
+    render(<MisTurnos />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Ver detalle del turno/ }));
+    const ventana = screen.getByRole('dialog', { name: 'Detalle del turno' });
+    expect(within(ventana).getByText(mensaje)).toBeTruthy();
+    expect(within(ventana).queryByText('No debería verse.')).toBeNull();
+    expect(ventana.querySelector('.indicaciones-grande')).toBeNull();
   });
 
   it('un texto con HTML se muestra como texto, sin interpretarlo', async () => {
     vi.spyOn(misTurnos, 'delPaciente').mockResolvedValue({ turnos: [turno({ indicaciones_paciente: '<img src=x onerror="alert(1)"> Reposo' })] });
     render(<MisTurnos />);
-    expect(await screen.findByText('<img src=x onerror="alert(1)"> Reposo')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: /^Ver detalle del turno/ }));
+    expect(within(screen.getByRole('dialog')).getByText('<img src=x onerror="alert(1)"> Reposo')).toBeTruthy();
     expect(document.querySelector('img')).toBeNull();
   });
 });

@@ -116,7 +116,7 @@ describe('Configuración del Sistema', () => {
     fireEvent.change(within(ventana).getByLabelText('Especialidad'), { target: { value: 'Pediatría' } });
     fireEvent.change(within(ventana).getByLabelText('Tipo de cuenta'), { target: { value: 'recepcionista' } });
     expect(within(ventana).queryByLabelText('Especialidad')).toBeNull();
-    expect(within(ventana).queryByLabelText('Matrícula (opcional)')).toBeNull();
+    expect(within(ventana).queryByLabelText('Matrícula')).toBeNull();
     for (const [etiqueta, valor] of [
       ['Nombre', 'Rita'],
       ['Apellido', 'Paz'],
@@ -146,6 +146,7 @@ describe('Configuración del Sistema', () => {
       ['DNI', '30222333'],
       ['Correo electrónico', 'sofia@demo.test'],
       ['Especialidad', 'Pediatría'],
+      ['Matrícula', 'MN 5120'],
       ['Contraseña provisoria', 'Provisoria2026'],
       ['Repetir contraseña', 'Provisoria2026'],
     ]) {
@@ -154,7 +155,7 @@ describe('Configuración del Sistema', () => {
     fireEvent.click(within(ventana).getByRole('button', { name: 'Guardar' }));
 
     expect(await screen.findByText(/La cuenta de médico se creó/)).toBeTruthy();
-    expect(crear).toHaveBeenCalledWith('medico', expect.objectContaining({ nombre: 'Sofía', especialidad: 'Pediatría', contrasena: 'Provisoria2026' }));
+    expect(crear).toHaveBeenCalledWith('medico', expect.objectContaining({ nombre: 'Sofía', especialidad: 'Pediatría', matricula: 'MN 5120', contrasena: 'Provisoria2026' }));
   });
 
   it('confirma la baja antes de enviarla y muestra el rechazo del backend', async () => {

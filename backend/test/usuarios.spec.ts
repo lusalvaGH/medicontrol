@@ -285,12 +285,13 @@ describe('Gestión de usuarios (Configuración de Recepción)', () => {
 
     it.each([
       ['sin especialidad', { rol: 'medico', dni: '94111227', email: 'x4' + DOMINIO_TEMPORAL }, 'especialidad'],
-      ['DNI con letras', { rol: 'medico', especialidad: 'Prueba', dni: '12AB3456', email: 'x5' + DOMINIO_TEMPORAL }, 'dni'],
-      ['correo inválido', { rol: 'medico', especialidad: 'Prueba', dni: '94111228', email: 'no-es-correo' }, 'email'],
-      ['nombre con números', { rol: 'medico', especialidad: 'Prueba', dni: '94111229', email: 'x6' + DOMINIO_TEMPORAL, nombre: 'Ana99' }, 'nombre'],
-      ['contraseña corta', { rol: 'medico', especialidad: 'Prueba', dni: '94111232', email: 'x9' + DOMINIO_TEMPORAL, contrasena: 'Ab1', contrasena_confirmacion: 'Ab1' }, 'contrasena'],
-      ['contraseñas distintas', { rol: 'medico', especialidad: 'Prueba', dni: '94111233', email: 'x10' + DOMINIO_TEMPORAL, contrasena_confirmacion: 'Otra2026xx' }, 'contrasena_confirmacion'],
+      ['DNI con letras', { rol: 'medico', especialidad: 'Prueba', matricula: 'MN-1', dni: '12AB3456', email: 'x5' + DOMINIO_TEMPORAL }, 'dni'],
+      ['correo inválido', { rol: 'medico', especialidad: 'Prueba', matricula: 'MN-1', dni: '94111228', email: 'no-es-correo' }, 'email'],
+      ['nombre con números', { rol: 'medico', especialidad: 'Prueba', matricula: 'MN-1', dni: '94111229', email: 'x6' + DOMINIO_TEMPORAL, nombre: 'Ana99' }, 'nombre'],
+      ['contraseña corta', { rol: 'medico', especialidad: 'Prueba', matricula: 'MN-1', dni: '94111232', email: 'x9' + DOMINIO_TEMPORAL, contrasena: 'Ab1', contrasena_confirmacion: 'Ab1' }, 'contrasena'],
+      ['contraseñas distintas', { rol: 'medico', especialidad: 'Prueba', matricula: 'MN-1', dni: '94111233', email: 'x10' + DOMINIO_TEMPORAL, contrasena_confirmacion: 'Otra2026xx' }, 'contrasena_confirmacion'],
       ['matrícula inválida', { rol: 'medico', dni: '94111234', email: 'x11' + DOMINIO_TEMPORAL, especialidad: 'Prueba', matricula: '<script>' }, 'matricula'],
+      ['sin matrícula', { rol: 'medico', dni: '94111236', email: 'x13' + DOMINIO_TEMPORAL, especialidad: 'Prueba' }, 'matricula'],
     ])('alta con %s: 400 marcando el campo', async (_nombre, extra, campo) => {
       const r = await conToken(agRecep, 'post', '/api/usuarios', valido(extra));
       expect(r.status).toBe(400);
@@ -299,14 +300,14 @@ describe('Gestión de usuarios (Configuración de Recepción)', () => {
     });
 
     it('correo o DNI duplicados: 409 marcando el campo, sin distinguir mayúsculas', async () => {
-      const r = await conToken(agRecep, 'post', '/api/usuarios', valido({ rol: 'medico', especialidad: 'Prueba', dni: '94111235', email: 'ANA.ALTA' + DOMINIO_TEMPORAL }));
+      const r = await conToken(agRecep, 'post', '/api/usuarios', valido({ rol: 'medico', especialidad: 'Prueba', matricula: 'MN-1', dni: '94111235', email: 'ANA.ALTA' + DOMINIO_TEMPORAL }));
       expect([r.status, r.body.error.codigo, r.body.error.campos]).toEqual([409, 'DATO_DUPLICADO', { email: 'Ese correo ya está registrado.' }]);
-      const r2 = await conToken(agRecep, 'post', '/api/usuarios', valido({ rol: 'medico', dni: '94111222', email: 'x12' + DOMINIO_TEMPORAL, especialidad: 'Prueba' }));
+      const r2 = await conToken(agRecep, 'post', '/api/usuarios', valido({ rol: 'medico', dni: '94111222', email: 'x12' + DOMINIO_TEMPORAL, especialidad: 'Prueba', matricula: 'MN-1' }));
       expect([r2.status, r2.body.error.campos]).toEqual([409, { dni: 'Ese DNI ya está registrado.' }]);
     });
 
     it('dos altas simultáneas con el mismo correo crean un solo usuario', async () => {
-      const datos = valido({ rol: 'medico', especialidad: 'Prueba', dni: '94111240', email: 'simultaneo' + DOMINIO_TEMPORAL });
+      const datos = valido({ rol: 'medico', especialidad: 'Prueba', matricula: 'MN-1', dni: '94111240', email: 'simultaneo' + DOMINIO_TEMPORAL });
       const respuestas = await Promise.all([1, 2, 3].map((i) => conToken(agRecep, 'post', '/api/usuarios', { ...datos, dni: `9411124${i}` })));
       expect(respuestas.map((r) => r.status).sort()).toEqual([201, 409, 409]);
       const [filas] = await pool.query<any[]>('SELECT COUNT(*) AS n FROM usuarios WHERE email = ?', ['simultaneo' + DOMINIO_TEMPORAL]);
@@ -317,7 +318,7 @@ describe('Gestión de usuarios (Configuración de Recepción)', () => {
     it('una cuenta existente no se convierte en personal: el correo o DNI de un paciente da 409 y el paciente sigue igual', async () => {
       const antes = await tmp.fila(paciente.id);
       for (const rol of ['medico', 'recepcionista']) {
-        const r = await conToken(agRecep, 'post', '/api/usuarios', valido({ rol, especialidad: 'Prueba', dni: paciente.dni, email: paciente.email }));
+        const r = await conToken(agRecep, 'post', '/api/usuarios', valido({ rol, especialidad: 'Prueba', matricula: 'MN-1', dni: paciente.dni, email: paciente.email }));
         expect([rol, r.status, r.body.error.codigo]).toEqual([rol, 409, 'DATO_DUPLICADO']);
       }
       expect(await tmp.fila(paciente.id)).toEqual(antes);
@@ -377,6 +378,7 @@ describe('Gestión de usuarios (Configuración de Recepción)', () => {
       const r2 = await conToken(agRecep, 'patch', `/api/usuarios/${medico.id}`, { ...datosMedico(), dni: '94222333' });
       expect([r2.status, Object.keys(r2.body.error.campos)]).toEqual([409, ['dni']]);
       expect((await conToken(agRecep, 'patch', `/api/usuarios/${medico.id}`, { ...datosMedico(), especialidad: '' })).status).toBe(400);
+      expect((await conToken(agRecep, 'patch', `/api/usuarios/${medico.id}`, { ...datosMedico(), matricula: '' })).status).toBe(400);
       expect((await conToken(agRecep, 'patch', '/api/usuarios/999999', datosMedico())).status).toBe(404);
     });
 
@@ -517,7 +519,7 @@ describe('Gestión de usuarios (Configuración de Recepción)', () => {
     });
 
     it('un médico creado desde Configuración, dado de baja y sin turnos, se elimina y queda en la auditoría', async () => {
-      const alta = await conToken(agRecep, 'post', '/api/usuarios', valido({ rol: 'medico', especialidad: 'Prueba', dni: '94111260', email: 'borrable' + DOMINIO_TEMPORAL }));
+      const alta = await conToken(agRecep, 'post', '/api/usuarios', valido({ rol: 'medico', especialidad: 'Prueba', matricula: 'MN-1', dni: '94111260', email: 'borrable' + DOMINIO_TEMPORAL }));
       expect(alta.status).toBe(201);
       const id = alta.body.data.usuario.id_usuario;
       expect((await conToken(agRecep, 'post', `/api/usuarios/${id}/baja`)).status).toBe(200);

@@ -107,7 +107,7 @@ export interface DatosPerfilMedico {
   matricula: string;
 }
 
-/** Datos del perfil de médico. Especialidad obligatoria y matrícula opcional. */
+/** Datos del perfil de médico. Especialidad y matrícula obligatorias. */
 export function validarPerfilMedico(entrada: Entrada): Validacion<DatosPerfilMedico> {
   const datos: DatosPerfilMedico = {
     especialidad: colapsarEspacios(textoRecortado(entrada, 'especialidad')),
@@ -121,7 +121,9 @@ export function validarPerfilMedico(entrada: Entrada): Validacion<DatosPerfilMed
     errores.especialidad = 'La especialidad debe tener entre 2 y 100 letras.';
   }
   // \d con /u en PCRE (UCP) acepta cualquier dígito Unicode: en JS es \p{Nd}
-  if (datos.matricula !== '' && (mbStrlen(datos.matricula) > 50 || !coincideAnclado(/^[\p{L}\p{Nd}][\p{L}\p{Nd} .\/-]*$/u, datos.matricula))) {
+  if (datos.matricula === '') {
+    errores.matricula = 'La matrícula es obligatoria.';
+  } else if (mbStrlen(datos.matricula) > 50 || !coincideAnclado(/^[\p{L}\p{Nd}][\p{L}\p{Nd} .\/-]*$/u, datos.matricula)) {
     errores.matricula = 'La matrícula solo puede tener letras, números, espacios, puntos, barras y guiones.';
   }
 

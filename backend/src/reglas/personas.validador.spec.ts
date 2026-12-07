@@ -74,6 +74,7 @@ describe('altas y modificaciones (usuarios_gestion_test.php)', () => {
     ['contraseña corta', () => validarContrasena({ contrasena: 'Ab1', contrasena_confirmacion: 'Ab1' }).errores, 'contrasena'],
     ['contraseñas distintas', () => validarContrasena({ ...alta, contrasena_confirmacion: 'Otra2026xx' }).errores, 'contrasena_confirmacion'],
     ['matrícula inválida', () => validarPerfilMedico({ especialidad: 'Prueba', matricula: '<script>' }).errores, 'matricula'],
+    ['sin matrícula', () => validarPerfilMedico({ especialidad: 'Prueba', matricula: '   ' }).errores, 'matricula'],
   ])('alta con %s: responde con el campo marcado', (_nombre, errores, campo) => {
     expect(Object.keys(errores())).toContain(campo);
   });

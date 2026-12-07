@@ -246,6 +246,19 @@ describe('Nuevo turno', () => {
     fireEvent.change(screen.getByLabelText('Motivo'), { target: { value: 'Control anual' } });
   };
 
+  it('«Cancelar» y ✕ vuelven a la agenda del día, o a Pacientes si se llegó desde ahí', async () => {
+    medicos();
+    vi.spyOn(catalogo, 'pacientes').mockResolvedValue({ pacientes: [] });
+    montarNuevo();
+    expect((await screen.findByRole('link', { name: 'Cancelar' })).getAttribute('href')).toBe('/recepcion/agenda/dia?fecha=2030-06-14');
+    expect(screen.getByRole('link', { name: 'Volver a la agenda' }).getAttribute('href')).toBe('/recepcion/agenda/dia?fecha=2030-06-14');
+    cleanup();
+
+    montarNuevo('/recepcion/turnos/nuevo?dni=30111222&origen=pacientes');
+    expect((await screen.findByRole('link', { name: 'Cancelar' })).getAttribute('href')).toBe('/recepcion/pacientes');
+    expect(screen.getByRole('link', { name: 'Volver a Pacientes' }).getAttribute('href')).toBe('/recepcion/pacientes');
+  });
+
   it('completa la especialidad, solo deja registrar con todo elegido y vuelve a la vista Día', async () => {
     medicos();
     vi.spyOn(catalogo, 'disponibilidad').mockResolvedValue({ id_medico: 2, fecha: '2030-06-14', horarios: horarios(['10:30']) });

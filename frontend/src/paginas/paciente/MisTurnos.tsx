@@ -1,5 +1,8 @@
+import { useState } from 'react';
 import { misTurnos } from '../../api/servicios';
 import type { TurnoPaciente } from '../../api/tipos';
+import { fechaCompleta } from '../../calendario/fechas';
+import { Ventana } from '../../calendario/Ventana';
 import { Cargando, MensajeError, Vacio } from '../../componentes/Estados';
 import { EtiquetaEstado } from '../../componentes/Turnos';
 import { ahoraEnClinica, fechaLegible } from '../../utilidades/fechas';
@@ -14,8 +17,9 @@ export function separarTurnos(turnos: TurnoPaciente[], ahora = ahoraEnClinica())
 }
 
 /**
- * Turnos del paciente de la sesión (GET /api/paciente/turnos). Solo lectura. En los turnos atendidos
- * muestra las indicaciones que dejó el médico; las notas médicas privadas nunca llegan a esta pantalla.
+ * Turnos del paciente de la sesión (GET /api/paciente/turnos). Solo lectura. La tabla muestra fecha,
+ * hora, médico y estado; el motivo y las indicaciones del médico (solo en turnos atendidos) están en
+ * «Ver detalle», en letra grande, para no repetirlos. Las notas médicas privadas nunca llegan acá.
  */
 export function MisTurnos() {
   const { datos, error, cargando, recargar } = useDatos(() => misTurnos.delPaciente(), []);
@@ -39,42 +43,101 @@ export function MisTurnos() {
 }
 
 function ListaTurnos({ turnos }: { turnos: TurnoPaciente[] }) {
+  const [detalle, setDetalle] = useState<TurnoPaciente | null>(null);
+
   return (
-    <table className="tabla">
-      <thead>
-        <tr>
-          <th>Fecha</th>
-          <th>Hora</th>
-          <th>Médico</th>
-          <th>Motivo</th>
-          <th>Estado</th>
-        </tr>
-      </thead>
-      <tbody>
-        {turnos.map((t) => (
-          <tr key={t.id_turno}>
-            <td data-etiqueta="Fecha">{fechaLegible(t.fecha)}</td>
-            <td data-etiqueta="Hora">{t.hora}</td>
-            <td data-etiqueta="Médico">
-              {t.medico_nombre} {t.medico_apellido}
-              <div className="secundario">{t.medico_especialidad}</div>
-            </td>
-            <td data-etiqueta="Motivo">
-              {t.motivo_consulta}
-              {/* Solo lectura y solo en turnos atendidos (el backend ya las omite en los demás estados) */}
-              {t.estado === 'atendido' && t.indicaciones_paciente && (
-                <div className="indicaciones-paciente">
-                  <strong>Indicaciones del médico</strong>
-                  <p>{t.indicaciones_paciente}</p>
-                </div>
-              )}
-            </td>
-            <td data-etiqueta="Estado">
-              <EtiquetaEstado estado={t.estado} />
-            </td>
+    <>
+      <table className="tabla">
+        <thead>
+          <tr>
+            <th>Fecha</th>
+            <th>Hora</th>
+            <th>Médico</th>
+            <th>Estado</th>
+            <th>
+              <span className="oculto-visual">Detalle</span>
+            </th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {turnos.map((t) => (
+            <tr key={t.id_turno}>
+              <td data-etiqueta="Fecha">{fechaLegible(t.fecha)}</td>
+              <td data-etiqueta="Hora">{t.hora}</td>
+              <td data-etiqueta="Médico">
+                {t.medico_nombre} {t.medico_apellido}
+                <div className="secundario">{t.medico_especialidad}</div>
+              </td>
+              <td data-etiqueta="Estado">
+                <EtiquetaEstado estado={t.estado} />
+              </td>
+              <td data-etiqueta="Detalle">
+                <button
+                  type="button"
+                  className="boton boton-secundario boton-chico"
+                  onClick={() => setDetalle(t)}
+                  aria-label={`Ver detalle del turno del ${fechaLegible(t.fecha)} a las ${t.hora}`}
+                >
+                  Ver detalle
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {detalle && <DetalleTurno turno={detalle} alCerrar={() => setDetalle(null)} />}
+    </>
+  );
+}
+
+/**
+ * Detalle de un turno para el paciente, con las indicaciones en letra grande y de solo lectura.
+ * Las indicaciones solo llegan en turnos atendidos (el backend las omite en los demás estados).
+ */
+function DetalleTurno({ turno: t, alCerrar }: { turno: TurnoPaciente; alCerrar: () => void }) {
+  const indicaciones = t.estado === 'atendido' ? t.indicaciones_paciente : null;
+  let sinIndicaciones = 'Las indicaciones de tu médico aparecen acá cuando el turno está Atendido.';
+  if (t.estado === 'atendido') {
+    sinIndicaciones = 'Tu médico todavía no cargó indicaciones para este turno.';
+  } else if (t.estado === 'cancelado') {
+    sinIndicaciones = 'Este turno fue cancelado: no tiene indicaciones.';
+  }
+
+  return (
+    <Ventana
+      titulo="Detalle del turno"
+      angosta
+      alCerrar={alCerrar}
+      pie={
+        <button type="button" className="boton boton-primario" onClick={alCerrar}>
+          Volver
+        </button>
+      }
+    >
+      <dl className="detalle-turno-paciente">
+        <dt>Fecha y hora</dt>
+        <dd>
+          {fechaCompleta(t.fecha)} — {t.hora}
+        </dd>
+        <dt>Médico</dt>
+        <dd>
+          {t.medico_nombre} {t.medico_apellido} <span className="secundario">· {t.medico_especialidad}</span>
+        </dd>
+        <dt>Motivo</dt>
+        <dd>{t.motivo_consulta}</dd>
+        <dt>Estado</dt>
+        <dd>
+          <EtiquetaEstado estado={t.estado} />
+        </dd>
+      </dl>
+      {indicaciones ? (
+        <div className="indicaciones-paciente indicaciones-grande">
+          <strong>Indicaciones del médico</strong>
+          <p>{indicaciones}</p>
+        </div>
+      ) : (
+        <p className="indicaciones-aviso">{sinIndicaciones}</p>
+      )}
+    </Ventana>
   );
 }

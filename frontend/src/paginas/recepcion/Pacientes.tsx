@@ -91,7 +91,8 @@ export function Pacientes() {
                     {/* Solo los pacientes activos pueden tener turnos nuevos (GET /api/pacientes lista solo activos) */}
                     {u.estado === 'activo' && (
                       <Link
-                        to={`/recepcion/turnos/nuevo?dni=${encodeURIComponent(u.dni)}`}
+                        // origen=pacientes: al cancelar, Nuevo turno vuelve a esta pantalla y no a la agenda
+                        to={`/recepcion/turnos/nuevo?dni=${encodeURIComponent(u.dni)}&origen=pacientes`}
                         className="boton boton-secundario boton-chico"
                         aria-label={`Registrar turno para ${u.nombre} ${u.apellido}`}
                       >

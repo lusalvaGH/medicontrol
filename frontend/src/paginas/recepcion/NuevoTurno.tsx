@@ -15,7 +15,8 @@ import { useDatos } from '../../utilidades/useDatos';
  * médico con su especialidad, fecha y horario libre (GET /api/medicos/:id/disponibilidad) y
  * motivo. Lo guarda POST /api/turnos y vuelve a la vista Día de esa fecha.
  * Acepta ?fecha= y ?id_medico= (por ejemplo, desde «Registrar turno este día» de la vista Mes) y
- * ?dni= (desde el listado de Pacientes). Recepción no crea pacientes: se registran solos.
+ * ?dni= (desde el listado de Pacientes, con ?origen=pacientes para que «Cancelar» vuelva ahí).
+ * Recepción no crea pacientes: se registran solos.
  */
 export function NuevoTurno() {
   const navegar = useNavigate();
@@ -48,7 +49,9 @@ export function NuevoTurno() {
     }
   }, [resultados, consulta]);
   const medico = medicos.datos?.medicos.find((m) => m.id_medico === idMedico);
-  const volver = `/recepcion/agenda/dia?fecha=${fecha}`;
+  // Cancelar vuelve a la pantalla de origen: Pacientes si se llegó desde ahí, si no la agenda del día
+  const desdePacientes = parametros.get('origen') === 'pacientes';
+  const volver = desdePacientes ? '/recepcion/pacientes' : `/recepcion/agenda/dia?fecha=${fecha}`;
 
   const enviar = async (evento: FormEvent) => {
     evento.preventDefault();
@@ -80,7 +83,7 @@ export function NuevoTurno() {
           <h1>Registrar nuevo turno</h1>
           <p className="secundario">Completá los datos para agendar la cita médica.</p>
         </div>
-        <Link to={volver} className="ventana-cerrar" aria-label="Volver a la agenda">
+        <Link to={volver} className="ventana-cerrar" aria-label={desdePacientes ? 'Volver a Pacientes' : 'Volver a la agenda'}>
           ✕
         </Link>
       </div>

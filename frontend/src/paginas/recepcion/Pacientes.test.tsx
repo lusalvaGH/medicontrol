@@ -71,6 +71,7 @@ describe('Pacientes (recepción)', () => {
     expect(screen.queryByRole('link', { name: 'Registrar turno para Luis Baja' })).toBeNull();
 
     fireEvent.click(screen.getByRole('link', { name: 'Registrar turno para Ana Paz' }));
-    expect(await screen.findByText('nuevo turno ?dni=30111222')).toBeTruthy();
+    // origen=pacientes: al cancelar el nuevo turno se vuelve a Pacientes
+    expect(await screen.findByText('nuevo turno ?dni=30111222&origen=pacientes')).toBeTruthy();
   });
 });

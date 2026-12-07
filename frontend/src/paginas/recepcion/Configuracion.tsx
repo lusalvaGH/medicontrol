@@ -539,13 +539,13 @@ function DialogoUsuario({
 
           {rol === 'medico' && (
             <>
-              {campo('especialidad', 'Especialidad', { props: { maxLength: 100, list: idLista } })}
+              {campo('especialidad', 'Especialidad', { props: { maxLength: 100, list: idLista, required: true } })}
               <datalist id={idLista}>
                 {especialidades.map((e) => (
                   <option key={e} value={e} />
                 ))}
               </datalist>
-              {campo('matricula', 'Matrícula (opcional)', { props: { maxLength: 50 } })}
+              {campo('matricula', 'Matrícula', { props: { maxLength: 50, required: true } })}
             </>
           )}
 
