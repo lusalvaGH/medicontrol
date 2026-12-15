@@ -11,6 +11,7 @@ import type {
   ListadoUsuarios,
   MedicoCatalogo,
   PacienteCatalogo,
+  PacienteDelMedico,
   RolPersonal,
   Turno,
   TurnoAgendaMedico,
@@ -159,5 +160,7 @@ export const misTurnos = {
       'GET',
       `/medico/pacientes/${idPaciente}/historial`,
     ),
+  /** Busca por nombre, apellido o DNI entre los pacientes del médico de la sesión (solo los que tienen turnos con él). */
+  buscarPacientes: (buscar: string) => pedir<{ pacientes: PacienteDelMedico[] }>('GET', '/medico/pacientes' + consulta({ buscar })),
   delPaciente: () => pedir<{ turnos: TurnoPaciente[] }>('GET', '/paciente/turnos'),
 };

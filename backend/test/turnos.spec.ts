@@ -556,6 +556,45 @@ describe('Turnos', () => {
       expect((await agRecep.get(`/api/medico/pacientes/${pacientes[0].perfil}/historial`)).status).toBe(403);
       expect((await agPaciente.get(`/api/medico/pacientes/${pacientes[0].perfil}/historial`)).status).toBe(403);
     });
+
+    it('el médico busca entre sus pacientes por nombre, apellido o DNI; los de otros médicos no aparecen', async () => {
+      const buscar = (ag: Agente, texto: string) => ag.get('/api/medico/pacientes').query({ buscar: texto });
+      const ajeno = await tmp.crearUsuario('paciente', CLAVE, { apellido: 'BusquedaAjena' });
+      expect((await crearTurno({ id_paciente: ajeno.perfil, id_medico: otroMedico.perfil, fecha: sumarDias(hoy, 26), hora: '10:00' })).status).toBe(201);
+
+      const porApellido = await buscar(agMedico, 'PacienteTurnos0');
+      expect(porApellido.status).toBe(200);
+      const [[esperado]] = await pool.query<any[]>('SELECT MAX(fecha) AS ultimo, COUNT(*) AS n FROM turnos WHERE id_medico = ? AND id_paciente = ?', [
+        medico.perfil,
+        pacientes[0].perfil,
+      ]);
+      expect(porApellido.body.data.pacientes).toEqual([
+        {
+          id_paciente: pacientes[0].perfil,
+          paciente: 'Temporal PacienteTurnos0',
+          paciente_dni: pacientes[0].dni,
+          obra_social: null,
+          ultimo_turno: esperado.ultimo,
+          cantidad_turnos: Number(esperado.n),
+        },
+      ]);
+
+      const porDni = await buscar(agMedico, pacientes[0].dni);
+      expect(porDni.body.data.pacientes.map((p: { id_paciente: number }) => p.id_paciente)).toEqual([pacientes[0].perfil]);
+      const porNombreCompleto = await buscar(agMedico, 'Temporal PacienteTurnos0');
+      expect(porNombreCompleto.body.data.pacientes.map((p: { id_paciente: number }) => p.id_paciente)).toEqual([pacientes[0].perfil]);
+
+      // Solo pacientes con turnos con el médico de la sesión
+      expect((await buscar(agMedico, 'BusquedaAjena')).body.data.pacientes).toEqual([]);
+      expect((await buscar(agOtroMedico, 'BusquedaAjena')).body.data.pacientes.map((p: { id_paciente: number }) => p.id_paciente)).toEqual([ajeno.perfil]);
+      // % y _ se buscan como texto
+      expect((await buscar(agMedico, '%')).body.data.pacientes).toEqual([]);
+
+      const largo = await buscar(agMedico, 'a'.repeat(81));
+      expect([largo.status, largo.body.error.codigo]).toEqual([400, 'BUSQUEDA_INVALIDA']);
+      expect((await buscar(agRecep, 'PacienteTurnos0')).status).toBe(403);
+      expect((await buscar(agPaciente, 'PacienteTurnos0')).status).toBe(403);
+    });
   });
 
   describe('indicaciones para el paciente (migración 004)', () => {

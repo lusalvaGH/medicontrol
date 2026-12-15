@@ -500,6 +500,25 @@ a:focus-visible {
 .medico-grilla > .tarjeta {
   margin-bottom: 0;
 }
+/* Buscador entre todos los pacientes del médico, arriba de la agenda */
+.buscador-pacientes {
+  display: grid;
+  gap: 0.5rem;
+}
+.buscador-pacientes input[type='search'] {
+  width: 100%;
+}
+.buscador-ayuda {
+  margin: 0;
+}
+.buscador-pacientes .vacio {
+  padding: 0.5rem 0;
+}
+.resultados-busqueda {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  max-height: 22rem;
+  overflow-y: auto;
+}
 .medico-subtitulo {
   margin: 0;
   font-size: 1.1rem;

@@ -83,6 +83,17 @@ export interface TurnoAgendaMedico {
   telefono: string | null;
 }
 
+/** Un paciente del médico de la sesión en la búsqueda (GET /api/medico/pacientes). */
+export interface PacienteDelMedico {
+  id_paciente: number;
+  paciente: string;
+  paciente_dni: string;
+  obra_social: string | null;
+  /** Fecha (YYYY-MM-DD) del turno más reciente de ese paciente con este médico. */
+  ultimo_turno: string;
+  cantidad_turnos: number;
+}
+
 export interface TurnoPaciente {
   id_turno: number;
   fecha: string;

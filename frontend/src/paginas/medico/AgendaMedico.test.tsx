@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { ErrorApi } from '../../api/cliente';
 import { misTurnos } from '../../api/servicios';
-import type { TurnoAgendaMedico, TurnoHistorial } from '../../api/tipos';
+import type { PacienteDelMedico, TurnoAgendaMedico, TurnoHistorial } from '../../api/tipos';
 import { AgendaMedico, pacientesDelDia } from './AgendaMedico';
 
 const turno = (extra: Partial<TurnoAgendaMedico> = {}): TurnoAgendaMedico => ({
@@ -203,5 +203,115 @@ describe('Agenda del médico: pacientes del día y panel del paciente', () => {
     expect(await within(panel()).findByText('No hay turnos de ese paciente en tu agenda.')).toBeTruthy();
     expect(within(panel()).queryByRole('heading')).toBeNull();
     expect(screen.queryByRole('tablist')).toBeNull();
+  });
+});
+
+describe('Agenda del médico: buscador entre todos sus pacientes', () => {
+  const encontrado = (extra: Partial<PacienteDelMedico> = {}): PacienteDelMedico => ({
+    id_paciente: 12,
+    paciente: 'Laura Pérez',
+    paciente_dni: '27444555',
+    obra_social: null,
+    ultimo_turno: '2026-10-02',
+    cantidad_turnos: 3,
+    ...extra,
+  });
+  const buscador = () => screen.getByLabelText('Buscar en todos mis pacientes', { selector: 'input' });
+  const resultados = () => screen.queryByRole('list', { name: 'Resultados de la búsqueda' });
+
+  it('busca mientras se escribe y muestra datos claros de cada paciente', async () => {
+    vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({ fecha: '2026-11-20', turnos: [] });
+    const buscar = vi.spyOn(misTurnos, 'buscarPacientes').mockResolvedValue({ pacientes: [encontrado()] });
+    montar();
+    fireEvent.change(buscador(), { target: { value: 'pérez' } });
+
+    const lista = await screen.findByRole('list', { name: 'Resultados de la búsqueda' });
+    expect(within(lista).getByText('Laura Pérez')).toBeTruthy();
+    expect(within(lista).getByText('DNI 27444555 · Sin obra social')).toBeTruthy();
+    expect(within(lista).getByText(/Último turno: .* 02\/10\/2026 · 3 turnos con vos/)).toBeTruthy();
+    expect(screen.getByText(/1 paciente encontrado/)).toBeTruthy();
+    // Se pide una sola vez, cuando el médico deja de escribir
+    expect(buscar).toHaveBeenCalledTimes(1);
+    expect(buscar).toHaveBeenCalledWith('pérez');
+  });
+
+  it('busca por DNI escrito con puntos', async () => {
+    vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({ fecha: '2026-11-20', turnos: [] });
+    const buscar = vi.spyOn(misTurnos, 'buscarPacientes').mockResolvedValue({ pacientes: [encontrado()] });
+    montar();
+    fireEvent.change(buscador(), { target: { value: '27.444.555' } });
+    await screen.findByRole('list', { name: 'Resultados de la búsqueda' });
+    expect(buscar).toHaveBeenCalledWith('27444555');
+  });
+
+  it('al elegir un paciente que no está en la agenda del día abre su panel en las notas médicas', async () => {
+    vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({ fecha: '2026-11-20', turnos: [turno()] });
+    vi.spyOn(misTurnos, 'buscarPacientes').mockResolvedValue({ pacientes: [encontrado()] });
+    const historial = vi.spyOn(misTurnos, 'historial').mockResolvedValue({
+      paciente: { id_paciente: 12, paciente: 'Laura Pérez', paciente_dni: '27444555', obra_social: null },
+      turnos: historialDe([{ fecha: '2026-10-02', estado: 'atendido', notas_medicas: 'Control de presión: normal.' }]).turnos,
+    });
+    montar();
+    fireEvent.change(buscador(), { target: { value: 'laura' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Laura Pérez/ }));
+
+    expect(await within(panel()).findByText('Control de presión: normal.')).toBeTruthy();
+    expect(within(panel()).getByRole('heading', { name: 'Laura Pérez' })).toBeTruthy();
+    expect(pestana('Notas médicas').getAttribute('aria-selected')).toBe('true');
+    expect(historial).toHaveBeenCalledWith(12);
+    // La búsqueda se limpia y la lista del día sigue igual
+    expect((buscador() as HTMLInputElement).value).toBe('');
+    expect(resultados()).toBeNull();
+    expect(screen.getByRole('button', { name: /Ana Paz/ })).toBeTruthy();
+  });
+
+  it('Enter abre el primer resultado', async () => {
+    vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({ fecha: '2026-11-20', turnos: [] });
+    vi.spyOn(misTurnos, 'buscarPacientes').mockResolvedValue({ pacientes: [encontrado(), encontrado({ id_paciente: 13, paciente: 'Luis Pérez' })] });
+    const historial = vi.spyOn(misTurnos, 'historial').mockResolvedValue(historialDe([{}]));
+    montar();
+    fireEvent.change(buscador(), { target: { value: 'pérez' } });
+    await screen.findByRole('list', { name: 'Resultados de la búsqueda' });
+    fireEvent.keyDown(buscador(), { key: 'Enter' });
+    await waitFor(() => expect(historial).toHaveBeenCalledWith(12));
+  });
+
+  it('sin resultados muestra un mensaje claro', async () => {
+    vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({ fecha: '2026-11-20', turnos: [] });
+    vi.spyOn(misTurnos, 'buscarPacientes').mockResolvedValue({ pacientes: [] });
+    montar();
+    fireEvent.change(buscador(), { target: { value: 'Zárate' } });
+    expect(await screen.findByText(/No encontramos pacientes tuyos que coincidan con «Zárate»/)).toBeTruthy();
+    expect(resultados()).toBeNull();
+  });
+
+  it('con un solo carácter no busca y pide escribir más', async () => {
+    vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({ fecha: '2026-11-20', turnos: [] });
+    const buscar = vi.spyOn(misTurnos, 'buscarPacientes');
+    montar();
+    fireEvent.change(buscador(), { target: { value: 'a' } });
+    expect(screen.getByText('Escribí al menos 2 caracteres para buscar.')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  it('Escape borra la búsqueda y oculta los resultados', async () => {
+    vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({ fecha: '2026-11-20', turnos: [] });
+    vi.spyOn(misTurnos, 'buscarPacientes').mockResolvedValue({ pacientes: [encontrado()] });
+    montar();
+    fireEvent.change(buscador(), { target: { value: 'laura' } });
+    await screen.findByRole('list', { name: 'Resultados de la búsqueda' });
+    fireEvent.keyDown(buscador(), { key: 'Escape' });
+    expect((buscador() as HTMLInputElement).value).toBe('');
+    expect(resultados()).toBeNull();
+  });
+
+  it('si la búsqueda falla muestra el error con la opción de reintentar', async () => {
+    vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({ fecha: '2026-11-20', turnos: [] });
+    vi.spyOn(misTurnos, 'buscarPacientes').mockRejectedValue(new ErrorApi(400, 'BUSQUEDA_INVALIDA', 'La búsqueda es demasiado larga.'));
+    montar();
+    fireEvent.change(buscador(), { target: { value: 'laura' } });
+    expect(await screen.findByText('La búsqueda es demasiado larga.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reintentar' })).toBeTruthy();
   });
 });

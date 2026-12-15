@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { misTurnos } from '../../api/servicios';
-import type { EstadoTurno, TurnoAgendaMedico, TurnoHistorial } from '../../api/tipos';
+import type { EstadoTurno, PacienteDelMedico, TurnoAgendaMedico, TurnoHistorial } from '../../api/tipos';
 import { normalizar } from '../../calendario/filtros';
 import { Ventana } from '../../calendario/Ventana';
 import { Cargando, MensajeError, Vacio, mensajeDeError } from '../../componentes/Estados';
@@ -34,6 +34,13 @@ const TEXTOS: Record<Texto, { titulo: string; etiqueta: string; ayuda: string; m
     guardado: 'Indicaciones guardadas',
   },
 };
+
+/** Caracteres mínimos para buscar entre todos los pacientes (con uno solo coincidirían casi todos). */
+const BUSQUEDA_MINIMA = 2;
+/** Espera desde la última tecla antes de buscar, para no pedir en cada letra. */
+const ESPERA_BUSQUEDA_MS = 300;
+/** Igual que BUSQUEDA_MAXIMO del backend (mis-turnos.controller.ts). */
+const BUSQUEDA_MAXIMA = 80;
 
 type Seccion = 'historial' | 'notas' | 'indicaciones';
 const SECCIONES: { id: Seccion; texto: string }[] = [
@@ -87,8 +94,9 @@ const iniciales = (nombre: string) =>
     .toUpperCase();
 
 /**
- * Agenda del médico de la sesión. A la izquierda, los pacientes del día (GET /api/medico/agenda)
- * con un buscador; a la derecha, el panel del paciente elegido con tres secciones: historial
+ * Agenda del médico de la sesión. Arriba, un buscador entre todos sus pacientes (GET
+ * /api/medico/pacientes), de cualquier fecha. A la izquierda, los pacientes del día
+ * (GET /api/medico/agenda) con un filtro; a la derecha, el panel del paciente elegido con tres secciones: historial
  * clínico, notas médicas e indicaciones, todas leídas de GET /api/medico/pacientes/:id/historial,
  * que devuelve solo los turnos de ese paciente con este médico.
  *
@@ -136,6 +144,7 @@ export function AgendaMedico() {
   return (
     <section>
       <h1>Mi agenda · {fechaLegible(fecha)}</h1>
+      <BuscadorPacientes alElegir={(id) => cambiar({ paciente: String(id), seccion: 'notas' })} />
       <div className="tarjeta fila">
         <button type="button" className="boton boton-secundario" onClick={() => irA(sumarDias(fecha, -1))} aria-label="Día anterior">
           ←
@@ -210,6 +219,109 @@ export function AgendaMedico() {
         </section>
       </div>
     </section>
+  );
+}
+
+/**
+ * Buscador entre todos los pacientes del médico (los que tienen o tuvieron turnos con él), por
+ * nombre, apellido o DNI. Los resultados aparecen mientras escribe; al elegir uno se abre su panel
+ * en la sección de notas médicas. El backend solo devuelve pacientes de este médico.
+ */
+function BuscadorPacientes({ alElegir }: { alElegir: (idPaciente: number) => void }) {
+  const idCampo = useId();
+  const idResultados = useId();
+  const [texto, setTexto] = useState('');
+  const [consulta, setConsulta] = useState('');
+  const buscado = textoDeBusqueda(texto);
+  const corto = texto.trim() !== '' && buscado.length < BUSQUEDA_MINIMA;
+
+  useEffect(() => {
+    const espera = window.setTimeout(() => setConsulta(buscado.length >= BUSQUEDA_MINIMA ? buscado : ''), ESPERA_BUSQUEDA_MS);
+
+    return () => window.clearTimeout(espera);
+  }, [buscado]);
+
+  // Cada respuesta lleva el texto que se buscó, así nunca se muestran resultados de una búsqueda anterior
+  const { datos, error, cargando, recargar } = useDatos(
+    () => (consulta === '' ? Promise.resolve(null) : misTurnos.buscarPacientes(consulta).then((r) => ({ consulta, pacientes: r.pacientes }))),
+    [consulta],
+  );
+  const activa = buscado.length >= BUSQUEDA_MINIMA;
+  const listo = activa && !cargando && consulta === buscado;
+  const fallo = listo && error !== null;
+  const resultados = listo && !fallo && datos?.consulta === buscado ? datos.pacientes : null;
+  const buscando = activa && !fallo && resultados === null;
+
+  const limpiar = () => {
+    setTexto('');
+    setConsulta('');
+  };
+  const elegir = (p: PacienteDelMedico) => {
+    alElegir(p.id_paciente);
+    limpiar();
+  };
+
+  return (
+    <div className="tarjeta buscador-pacientes" role="search" aria-label="Buscar en todos mis pacientes">
+      <label className="campo">
+        <span>Buscar en todos mis pacientes</span>
+        <input
+          id={idCampo}
+          type="search"
+          value={texto}
+          maxLength={BUSQUEDA_MAXIMA}
+          autoComplete="off"
+          placeholder="Nombre, apellido o DNI"
+          aria-controls={idResultados}
+          aria-describedby={`${idCampo}-ayuda`}
+          onChange={(e) => setTexto(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              limpiar();
+            } else if (e.key === 'Enter' && resultados !== null && resultados.length > 0) {
+              e.preventDefault();
+              elegir(resultados[0]);
+            }
+          }}
+        />
+      </label>
+      <p id={`${idCampo}-ayuda`} className="secundario buscador-ayuda">
+        Encontrá a cualquier paciente que tenga o haya tenido turnos con vos, de cualquier fecha, y abrí sus notas médicas.
+      </p>
+
+      <div id={idResultados} aria-live="polite">
+        {corto && <p className="secundario">Escribí al menos {BUSQUEDA_MINIMA} caracteres para buscar.</p>}
+        {buscando && <Cargando texto="Buscando pacientes…" />}
+        {fallo && <MensajeError error={error} alReintentar={recargar} />}
+        {resultados !== null && resultados.length === 0 && (
+          <Vacio>
+            No encontramos pacientes tuyos que coincidan con «{texto.trim()}». Revisá cómo está escrito o probá con el DNI.
+          </Vacio>
+        )}
+        {resultados !== null && resultados.length > 0 && (
+          <>
+            <p className="secundario">
+              {resultados.length === 1 ? '1 paciente encontrado' : `${resultados.length} pacientes encontrados`}. Elegí uno para ver sus notas.
+            </p>
+            <ul className="lista-pacientes resultados-busqueda" aria-label="Resultados de la búsqueda">
+              {resultados.map((p) => (
+                <li key={p.id_paciente}>
+                  <button type="button" className="paciente-item" onClick={() => elegir(p)}>
+                    <strong>{p.paciente}</strong>
+                    <span className="secundario">
+                      DNI {p.paciente_dni} · {p.obra_social ?? 'Sin obra social'}
+                    </span>
+                    <span className="secundario">
+                      Último turno: {fechaLegible(p.ultimo_turno)} · {p.cantidad_turnos === 1 ? '1 turno' : `${p.cantidad_turnos} turnos`} con vos
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 

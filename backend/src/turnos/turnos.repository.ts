@@ -234,6 +234,42 @@ export class TurnosRepository {
   }
 
   /**
+   * Pacientes del médico (los que tienen al menos un turno con él, de cualquier fecha y estado),
+   * buscados por nombre, apellido o DNI. Son los mismos pacientes cuyo historial puede ver
+   * (historialConMedico); nunca aparecen pacientes que el médico no atendió ni tiene asignados.
+   */
+  async buscarPacientesDelMedico(
+    idMedico: number,
+    texto: string,
+    limite: number,
+  ): Promise<{ id_paciente: number; paciente: string; paciente_dni: string; obra_social: string | null; ultimo_turno: string; cantidad_turnos: number }[]> {
+    // % y _ se buscan como texto, igual que en buscarPacientes
+    const patron = '%' + texto.replace(/[%_\\]/g, '\\$&') + '%';
+    const [filas] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT p.id_paciente, CONCAT(u.nombre, ' ', u.apellido) AS paciente, u.dni AS paciente_dni, p.obra_social,
+              MAX(t.fecha) AS ultimo_turno, COUNT(*) AS cantidad_turnos
+       FROM turnos t
+       INNER JOIN pacientes p ON p.id_paciente = t.id_paciente
+       INNER JOIN usuarios u ON u.id_usuario = p.id_usuario
+       WHERE t.id_medico = ?
+         AND (u.nombre LIKE ? OR u.apellido LIKE ? OR CONCAT(u.nombre, ' ', u.apellido) LIKE ? OR CONCAT(u.apellido, ' ', u.nombre) LIKE ? OR u.dni LIKE ?)
+       GROUP BY p.id_paciente, u.nombre, u.apellido, u.dni, p.obra_social
+       ORDER BY u.apellido, u.nombre, p.id_paciente
+       LIMIT ${Math.max(1, Math.trunc(limite))}`,
+      [idMedico, patron, patron, patron, patron, patron],
+    );
+
+    return filas.map((f) => ({
+      id_paciente: Number(f.id_paciente),
+      paciente: f.paciente,
+      paciente_dni: f.paciente_dni,
+      obra_social: f.obra_social,
+      ultimo_turno: String(f.ultimo_turno),
+      cantidad_turnos: Number(f.cantidad_turnos),
+    }));
+  }
+
+  /**
    * Historial de un paciente con este médico: solo los turnos que atendió o tiene asignados ese
    * médico, nunca los de otros profesionales (las notas son privadas de cada médico).
    */

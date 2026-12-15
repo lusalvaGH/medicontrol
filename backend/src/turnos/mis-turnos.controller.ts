@@ -14,6 +14,10 @@ export const NOTAS_MAXIMO = 5000;
 export const INDICACIONES_MAXIMO = 5000;
 /** Estados en los que el médico puede escribir, editar o borrar las indicaciones para el paciente. */
 export const ESTADOS_CON_INDICACIONES = ['en_curso', 'atendido'] as const;
+/** Largo máximo del texto de búsqueda de pacientes del médico (igual que GET /api/pacientes). */
+export const BUSQUEDA_MAXIMO = 80;
+/** Cantidad máxima de pacientes que devuelve la búsqueda del médico. */
+export const RESULTADOS_BUSQUEDA = 20;
 
 /**
  * Turnos propios del médico y del paciente: las mismas consultas que panel/medico.php y
@@ -76,6 +80,23 @@ export class MisTurnosController {
     }
 
     return { id_turno: idTurno, indicaciones_paciente: indicaciones };
+  }
+
+  /**
+   * GET /api/medico/pacientes?buscar=texto — pacientes del médico de la sesión (con al menos un
+   * turno con él), por nombre, apellido o DNI. Hasta 20 resultados. Son los mismos pacientes cuyo
+   * historial puede abrir: los de otros médicos no aparecen.
+   */
+  @Roles('medico')
+  @Get('medico/pacientes')
+  async buscarPacientes(@UsuarioActual() usuario: UsuarioSesion, @Query() query: Entrada) {
+    const texto = phpTrim(textoQuery(query, 'buscar') ?? '');
+    if (mbStrlen(texto) > BUSQUEDA_MAXIMO) {
+      throw new ApiException(400, 'BUSQUEDA_INVALIDA', 'La búsqueda es demasiado larga.');
+    }
+    const idMedico = await this.exigirMedico(usuario);
+
+    return { pacientes: await this.turnos.buscarPacientesDelMedico(idMedico, texto, RESULTADOS_BUSQUEDA) };
   }
 
   /**
