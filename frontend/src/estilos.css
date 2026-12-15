@@ -597,28 +597,6 @@ a:focus-visible {
 .panel-datos {
   margin: 0.15rem 0 0;
 }
-.pestanas-panel {
-  display: flex;
-  gap: 0.25rem;
-  margin: 1rem 0 0.75rem;
-  border-bottom: 1px solid var(--borde);
-  overflow-x: auto;
-}
-.pestanas-panel button {
-  font: inherit;
-  font-weight: 600;
-  white-space: nowrap;
-  color: var(--texto-suave);
-  background: none;
-  border: 0;
-  border-bottom: 3px solid transparent;
-  padding: 0.5rem 0.75rem;
-  cursor: pointer;
-}
-.pestanas-panel button[aria-selected='true'] {
-  color: var(--primario);
-  border-bottom-color: var(--primario);
-}
 .registros-turno {
   margin-top: 0.75rem;
 }
@@ -640,23 +618,28 @@ a:focus-visible {
   justify-content: space-between;
   gap: 0.5rem;
 }
+.turnos-ayuda {
+  margin: 1rem 0 0;
+}
+/* Notas e indicaciones de un turno: cada una con su título, dentro de la misma tarjeta */
+.registro-bloque {
+  display: grid;
+  gap: 0.15rem;
+  margin-top: 0.25rem;
+}
+.registro-bloque-titulo {
+  font-size: 0.85rem;
+}
+.registro-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
 /* En pantallas medianas y chicas, el panel va debajo de la lista */
 @media (max-width: 860px) {
   .medico-grilla {
     grid-template-columns: minmax(0, 1fr);
-  }
-}
-/* En celulares las tres pestañas comparten el ancho en lugar de desplazarse */
-@media (max-width: 560px) {
-  .pestanas-panel {
-    overflow-x: visible;
-  }
-  .pestanas-panel button {
-    flex: 1 1 0;
-    padding: 0.5rem 0.3rem;
-    font-size: 0.85rem;
-    white-space: normal;
-    text-align: center;
   }
 }
 

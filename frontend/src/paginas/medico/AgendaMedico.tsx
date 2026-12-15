@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { misTurnos } from '../../api/servicios';
 import type { EstadoTurno, PacienteDelMedico, TurnoAgendaMedico, TurnoHistorial } from '../../api/tipos';
-import { normalizar } from '../../calendario/filtros';
 import { Ventana } from '../../calendario/Ventana';
 import { Cargando, MensajeError, Vacio, mensajeDeError } from '../../componentes/Estados';
 import { EtiquetaEstado, ResumenEstados } from '../../componentes/Turnos';
@@ -42,13 +41,6 @@ const ESPERA_BUSQUEDA_MS = 300;
 /** Igual que BUSQUEDA_MAXIMO del backend (mis-turnos.controller.ts). */
 const BUSQUEDA_MAXIMA = 80;
 
-type Seccion = 'historial' | 'notas' | 'indicaciones';
-const SECCIONES: { id: Seccion; texto: string }[] = [
-  { id: 'historial', texto: 'Historial clínico' },
-  { id: 'notas', texto: 'Notas médicas' },
-  { id: 'indicaciones', texto: 'Indicaciones' },
-];
-
 /** Un paciente de la agenda del día, con sus turnos de ese día con este médico. */
 interface PacienteDelDia {
   id_paciente: number;
@@ -74,16 +66,6 @@ export function pacientesDelDia(turnos: TurnoAgendaMedico[]): PacienteDelDia[] {
   return [...porId.values()];
 }
 
-/** Búsqueda por nombre (sin distinguir acentos), DNI (con o sin puntos) o motivo de los turnos del día. */
-function coincide(p: PacienteDelDia, busqueda: string): boolean {
-  const q = normalizar(textoDeBusqueda(busqueda));
-  if (q === '') {
-    return true;
-  }
-
-  return [p.paciente, p.paciente_dni, ...p.turnos.map((t) => t.motivo_consulta)].some((campo) => normalizar(campo).includes(q));
-}
-
 const iniciales = (nombre: string) =>
   nombre
     .split(/\s+/)
@@ -94,25 +76,20 @@ const iniciales = (nombre: string) =>
     .toUpperCase();
 
 /**
- * Agenda del médico de la sesión. Arriba, un buscador entre todos sus pacientes (GET
+ * Agenda del médico de la sesión. Arriba, un único buscador entre todos sus pacientes (GET
  * /api/medico/pacientes), de cualquier fecha. A la izquierda, los pacientes del día
- * (GET /api/medico/agenda) con un filtro; a la derecha, el panel del paciente elegido con tres secciones: historial
- * clínico, notas médicas e indicaciones, todas leídas de GET /api/medico/pacientes/:id/historial,
- * que devuelve solo los turnos de ese paciente con este médico.
- *
- * Las notas son privadas del médico y las indicaciones las lee el paciente en sus turnos
- * atendidos: se muestran en secciones separadas y se guardan cada una por su propia ruta. El
- * paciente y la sección elegidos quedan en la dirección, así no se pierden al recargar o al
- * cambiar de día. El backend vuelve a comprobar en cada pedido que el paciente sea de este médico.
+ * (GET /api/medico/agenda); a la derecha, el panel del paciente elegido con sus turnos con este
+ * médico (GET /api/medico/pacientes/:id/historial). Cada turno muestra en una sola tarjeta sus
+ * notas médicas (privadas) y sus indicaciones para el paciente, que se guardan cada una por su
+ * propia ruta. El paciente elegido queda en la dirección, así no se pierde al recargar o al cambiar
+ * de día. El backend vuelve a comprobar en cada pedido que el paciente sea de este médico.
  */
 export function AgendaMedico() {
   const [parametros, setParametros] = useSearchParams();
   const fecha = parametros.get('fecha') || hoyEnClinica();
   const valorPaciente = parametros.get('paciente') ?? '';
   const idPaciente = /^[1-9]\d{0,9}$/.test(valorPaciente) ? Number(valorPaciente) : null;
-  const seccion: Seccion = SECCIONES.find((s) => s.id === parametros.get('seccion'))?.id ?? 'historial';
   const { datos, error, cargando, recargar } = useDatos(() => misTurnos.agendaMedico(fecha), [fecha]);
-  const [buscar, setBuscar] = useState('');
   const panel = useRef<HTMLElement>(null);
 
   const cambiar = (cambios: Record<string, string | null>) =>
@@ -131,7 +108,6 @@ export function AgendaMedico() {
   const irA = (nueva: string) => cambiar({ fecha: nueva });
 
   const pacientes = datos ? pacientesDelDia(datos.turnos) : [];
-  const visibles = pacientes.filter((p) => coincide(p, buscar));
   const delDia = pacientes.find((p) => p.id_paciente === idPaciente);
 
   // En pantallas angostas el panel queda debajo de la lista: se lo acerca al elegir un paciente
@@ -144,7 +120,7 @@ export function AgendaMedico() {
   return (
     <section>
       <h1>Mi agenda · {fechaLegible(fecha)}</h1>
-      <BuscadorPacientes alElegir={(id) => cambiar({ paciente: String(id), seccion: 'notas' })} />
+      <BuscadorPacientes alElegir={(id) => cambiar({ paciente: String(id), seccion: null })} />
       <div className="tarjeta fila">
         <button type="button" className="boton boton-secundario" onClick={() => irA(sumarDias(fecha, -1))} aria-label="Día anterior">
           ←
@@ -166,17 +142,12 @@ export function AgendaMedico() {
       <div className="medico-grilla">
         <div className="tarjeta medico-lista">
           <h2 className="medico-subtitulo">Pacientes del día</h2>
-          <label className="campo medico-buscador">
-            <span>Buscar paciente</span>
-            <input type="search" value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Nombre, DNI o motivo" />
-          </label>
           {cargando && <Cargando />}
           {!cargando && error !== null && <MensajeError error={error} alReintentar={recargar} />}
           {!cargando && datos && pacientes.length === 0 && <Vacio>No tenés turnos para esta fecha.</Vacio>}
-          {!cargando && pacientes.length > 0 && visibles.length === 0 && <Vacio>Ningún paciente coincide con la búsqueda.</Vacio>}
-          {!cargando && visibles.length > 0 && (
+          {!cargando && pacientes.length > 0 && (
             <ul className="lista-pacientes" aria-label="Pacientes del día">
-              {visibles.map((p) => (
+              {pacientes.map((p) => (
                 <li key={p.id_paciente}>
                   <button
                     type="button"
@@ -204,17 +175,11 @@ export function AgendaMedico() {
           {idPaciente === null ? (
             <div className="panel-vacio">
               <p>
-                <strong>Seleccioná un paciente</strong> de la lista para ver su historial clínico, sus notas médicas y sus indicaciones.
+                <strong>Seleccioná un paciente</strong> de la lista o buscalo arriba para ver sus turnos, notas médicas e indicaciones.
               </p>
             </div>
           ) : (
-            <PanelPaciente
-              key={idPaciente}
-              idPaciente={idPaciente}
-              delDia={delDia}
-              seccion={seccion}
-              alCambiarSeccion={(s) => cambiar({ seccion: s })}
-            />
+            <PanelPaciente key={idPaciente} idPaciente={idPaciente} delDia={delDia} />
           )}
         </section>
       </div>
@@ -286,7 +251,7 @@ function BuscadorPacientes({ alElegir }: { alElegir: (idPaciente: number) => voi
         />
       </label>
       <p id={`${idCampo}-ayuda`} className="secundario buscador-ayuda">
-        Encontrá a cualquier paciente que tenga o haya tenido turnos con vos, de cualquier fecha, y abrí sus notas médicas.
+        Encontrá a cualquier paciente que tenga o haya tenido turnos con vos, de cualquier fecha.
       </p>
 
       <div id={idResultados} aria-live="polite">
@@ -301,7 +266,7 @@ function BuscadorPacientes({ alElegir }: { alElegir: (idPaciente: number) => voi
         {resultados !== null && resultados.length > 0 && (
           <>
             <p className="secundario">
-              {resultados.length === 1 ? '1 paciente encontrado' : `${resultados.length} pacientes encontrados`}. Elegí uno para ver sus notas.
+              {resultados.length === 1 ? '1 paciente encontrado' : `${resultados.length} pacientes encontrados`}. Elegí uno para ver sus turnos y notas.
             </p>
             <ul className="lista-pacientes resultados-busqueda" aria-label="Resultados de la búsqueda">
               {resultados.map((p) => (
@@ -326,24 +291,13 @@ function BuscadorPacientes({ alElegir }: { alElegir: (idPaciente: number) => voi
 }
 
 /**
- * Panel del paciente elegido. Las tres secciones comparten una sola consulta al historial; al
- * guardar notas o indicaciones se vuelve a leer, sin perder el paciente ni la sección.
+ * Panel del paciente elegido: sus datos y sus turnos con este médico. Al guardar notas o
+ * indicaciones se vuelve a leer el historial, sin perder el paciente.
  */
-function PanelPaciente({
-  idPaciente,
-  delDia,
-  seccion,
-  alCambiarSeccion,
-}: {
-  idPaciente: number;
-  delDia: PacienteDelDia | undefined;
-  seccion: Seccion;
-  alCambiarSeccion: (s: Seccion) => void;
-}) {
+function PanelPaciente({ idPaciente, delDia }: { idPaciente: number; delDia: PacienteDelDia | undefined }) {
   const { datos, error, cargando, recargar } = useDatos(() => misTurnos.historial(idPaciente), [idPaciente]);
   const [editando, setEditando] = useState<{ turno: TurnoHistorial; tipo: Texto } | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
-  const idPestanas = useId();
 
   const nombre = datos?.paciente.paciente ?? delDia?.paciente ?? '';
   const dni = datos?.paciente.paciente_dni ?? delDia?.paciente_dni;
@@ -371,35 +325,13 @@ function PanelPaciente({
         <MensajeError error={error} alReintentar={recargar} />
       ) : (
         <>
-          <div className="pestanas-panel" role="tablist" aria-label="Secciones del paciente">
-            {SECCIONES.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                role="tab"
-                id={`${idPestanas}-${s.id}`}
-                aria-selected={seccion === s.id}
-                aria-controls={`${idPestanas}-panel`}
-                onClick={() => alCambiarSeccion(s.id)}
-              >
-                {s.texto}
-              </button>
-            ))}
-          </div>
-
-          <div role="tabpanel" id={`${idPestanas}-panel`} aria-labelledby={`${idPestanas}-${seccion}`}>
-            {aviso && (
-              <div className="aviso aviso-exito" role="status">
-                {aviso}
-              </div>
-            )}
-            {cargando && !datos && <Cargando />}
-            {datos && seccion === 'historial' && <SeccionHistorial turnos={datos.turnos} />}
-            {datos && seccion === 'notas' && <SeccionNotas turnos={datos.turnos} alEditar={(turno) => setEditando({ turno, tipo: 'notas' })} />}
-            {datos && seccion === 'indicaciones' && (
-              <SeccionIndicaciones turnos={datos.turnos} alEditar={(turno) => setEditando({ turno, tipo: 'indicaciones' })} />
-            )}
-          </div>
+          {aviso && (
+            <div className="aviso aviso-exito" role="status">
+              {aviso}
+            </div>
+          )}
+          {cargando && !datos && <Cargando />}
+          {datos && <TurnosDelPaciente turnos={datos.turnos} alEditar={(turno, tipo) => setEditando({ turno, tipo })} />}
         </>
       )}
 
@@ -422,69 +354,21 @@ function PanelPaciente({
 
 const fechaYHora = (t: TurnoHistorial) => `${fechaLegible(t.fecha)} · ${t.hora}`;
 
-/** Historial clínico: los turnos de este paciente con este médico, sin el texto de notas ni de indicaciones. */
-function SeccionHistorial({ turnos }: { turnos: TurnoHistorial[] }) {
+/**
+ * Turnos de este paciente con este médico, del más reciente al más antiguo. Cada turno muestra en
+ * una sola tarjeta sus notas médicas (privadas) y sus indicaciones para el paciente, con un botón
+ * para cada una. Las indicaciones solo se cargan en turnos En curso o Atendidos (el backend lo vuelve a exigir).
+ */
+function TurnosDelPaciente({ turnos, alEditar }: { turnos: TurnoHistorial[]; alEditar: (t: TurnoHistorial, tipo: Texto) => void }) {
   return (
     <>
-      <p className="secundario">Solo tus turnos con este paciente, del más reciente al más antiguo.</p>
-      <table className="tabla">
-        <thead>
-          <tr>
-            <th>Fecha</th>
-            <th>Motivo</th>
-            <th>Estado</th>
-          </tr>
-        </thead>
-        <tbody>
-          {turnos.map((t) => (
-            <tr key={t.id_turno}>
-              <td data-etiqueta="Fecha">{fechaYHora(t)}</td>
-              <td data-etiqueta="Motivo">{t.motivo_consulta}</td>
-              <td data-etiqueta="Estado">
-                <EtiquetaEstado estado={t.estado} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </>
-  );
-}
-
-/** Notas médicas privadas de cada turno. Se pueden escribir en cualquier turno propio, como hasta ahora. */
-function SeccionNotas({ turnos, alEditar }: { turnos: TurnoHistorial[]; alEditar: (t: TurnoHistorial) => void }) {
-  return (
-    <>
-      <p className="secundario">Las notas son privadas: solo las ves vos. El paciente y recepción no las ven.</p>
-      <ul className="registros-turno">
-        {turnos.map((t) => (
-          <li key={t.id_turno} className="registro-turno">
-            <div className="registro-cabecera">
-              <strong>{fechaYHora(t)}</strong>
-              <EtiquetaEstado estado={t.estado} />
-            </div>
-            <span className="secundario">Motivo: {t.motivo_consulta}</span>
-            {t.notas_medicas ? <p className="notas">{t.notas_medicas}</p> : <p className="secundario">Sin notas.</p>}
-            <div>
-              <button type="button" className="boton boton-secundario boton-chico" onClick={() => alEditar(t)} aria-label={`Notas del turno del ${fechaYHora(t)}`}>
-                {t.notas_medicas ? 'Editar notas' : 'Agregar notas'}
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
-/** Indicaciones para el paciente: solo se cargan en turnos En curso o Atendidos (el backend lo vuelve a exigir). */
-function SeccionIndicaciones({ turnos, alEditar }: { turnos: TurnoHistorial[]; alEditar: (t: TurnoHistorial) => void }) {
-  return (
-    <>
-      <p className="indicaciones-aviso">El paciente lee estas indicaciones en «Mis turnos» cuando el turno está Atendido. No puede modificarlas.</p>
+      <p className="secundario turnos-ayuda">
+        Tus turnos con este paciente, del más reciente al más antiguo. Las notas son privadas: solo las ves vos. Las indicaciones las lee el
+        paciente en «Mis turnos» cuando el turno está Atendido.
+      </p>
       <ul className="registros-turno">
         {turnos.map((t) => {
-          const editable = ESTADOS_CON_INDICACIONES.includes(t.estado);
+          const conIndicaciones = ESTADOS_CON_INDICACIONES.includes(t.estado);
 
           return (
             <li key={t.id_turno} className="registro-turno">
@@ -493,19 +377,39 @@ function SeccionIndicaciones({ turnos, alEditar }: { turnos: TurnoHistorial[]; a
                 <EtiquetaEstado estado={t.estado} />
               </div>
               <span className="secundario">Motivo: {t.motivo_consulta}</span>
-              {t.indicaciones_paciente ? <Indicaciones texto={t.indicaciones_paciente} /> : <p className="secundario">Sin indicaciones.</p>}
-              <div>
-                {editable ? (
+
+              <div className="registro-bloque">
+                <strong className="registro-bloque-titulo">Notas médicas (privadas)</strong>
+                {t.notas_medicas ? <p className="notas">{t.notas_medicas}</p> : <p className="secundario">Sin notas.</p>}
+              </div>
+
+              {t.indicaciones_paciente ? (
+                <Indicaciones texto={t.indicaciones_paciente} />
+              ) : (
+                <div className="registro-bloque">
+                  <strong className="registro-bloque-titulo">Indicaciones para el paciente</strong>
+                  <p className="secundario">{conIndicaciones ? 'Sin indicaciones.' : 'Se cargan cuando el turno está En curso o Atendido.'}</p>
+                </div>
+              )}
+
+              <div className="registro-acciones">
+                <button
+                  type="button"
+                  className="boton boton-secundario boton-chico"
+                  onClick={() => alEditar(t, 'notas')}
+                  aria-label={`Notas del turno del ${fechaYHora(t)}`}
+                >
+                  {t.notas_medicas ? 'Editar notas' : 'Agregar notas'}
+                </button>
+                {conIndicaciones && (
                   <button
                     type="button"
                     className="boton boton-secundario boton-chico"
-                    onClick={() => alEditar(t)}
+                    onClick={() => alEditar(t, 'indicaciones')}
                     aria-label={`Indicaciones del turno del ${fechaYHora(t)}`}
                   >
                     {t.indicaciones_paciente ? 'Editar indicaciones' : 'Agregar indicaciones'}
                   </button>
-                ) : (
-                  <span className="secundario">Se cargan cuando el turno está En curso o Atendido.</span>
                 )}
               </div>
             </li>

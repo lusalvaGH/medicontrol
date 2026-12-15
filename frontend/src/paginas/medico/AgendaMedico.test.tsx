@@ -46,7 +46,6 @@ function montar(ruta = '/medico/agenda?fecha=2026-11-20') {
   );
 }
 
-const pestana = (nombre: string) => screen.getByRole('tab', { name: nombre });
 const panel = () => screen.getByRole('region', { name: 'Paciente seleccionado' });
 
 afterEach(() => {
@@ -88,25 +87,15 @@ describe('Agenda del médico: pacientes del día y panel del paciente', () => {
     ]);
   });
 
-  it('el buscador filtra por nombre sin acentos y por DNI con puntos', async () => {
-    vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({
-      fecha: '2026-11-20',
-      turnos: [turno(), turno({ id_turno: 9, hora: '11:00', id_paciente: 4, paciente: 'Martín Sosa', paciente_dni: '28999111' })],
-    });
+  it('hay un solo buscador de pacientes: la lista del día no tiene otro', async () => {
+    vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({ fecha: '2026-11-20', turnos: [turno()] });
     montar();
     await screen.findByRole('button', { name: /Ana Paz/ });
-    const buscador = screen.getByLabelText('Buscar paciente');
-    fireEvent.change(buscador, { target: { value: 'martin' } });
-    expect(screen.queryByRole('button', { name: /Ana Paz/ })).toBeNull();
-    expect(screen.getByRole('button', { name: /Martín Sosa/ })).toBeTruthy();
-    fireEvent.change(buscador, { target: { value: '30.111.222' } });
-    expect(screen.getByRole('button', { name: /Ana Paz/ })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Martín Sosa/ })).toBeNull();
-    fireEvent.change(buscador, { target: { value: 'nadie' } });
-    expect(screen.getByText('Ningún paciente coincide con la búsqueda.')).toBeTruthy();
+    expect(screen.getAllByRole('searchbox')).toHaveLength(1);
+    expect(screen.queryByLabelText('Buscar paciente')).toBeNull();
   });
 
-  it('al elegir un paciente muestra sus datos y las tres secciones; el historial no muestra notas ni indicaciones', async () => {
+  it('al elegir un paciente muestra sus datos y cada turno con sus notas e indicaciones en una sola tarjeta, sin pestañas', async () => {
     vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({ fecha: '2026-11-20', turnos: [turno()] });
     const historial = vi
       .spyOn(misTurnos, 'historial')
@@ -114,35 +103,20 @@ describe('Agenda del médico: pacientes del día y panel del paciente', () => {
     montar();
     fireEvent.click(await screen.findByRole('button', { name: /Ana Paz/ }));
 
-    expect(await within(panel()).findByText('Primera consulta')).toBeTruthy();
+    expect(await within(panel()).findByText('Motivo: Primera consulta')).toBeTruthy();
     expect(within(panel()).getByRole('heading', { name: 'Ana Paz' })).toBeTruthy();
     expect(within(panel()).getByText(/DNI 30111222 · OSDE · Tel\. 341 555-0101/)).toBeTruthy();
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Historial clínico', 'Notas médicas', 'Indicaciones']);
-    expect(pestana('Historial clínico').getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('button', { name: /Ana Paz/ }).getAttribute('aria-pressed')).toBe('true');
-    // El historial clínico no mezcla los textos de las otras secciones
-    expect(within(panel()).queryByText('Interna.')).toBeNull();
-    expect(within(panel()).queryByText('Reposo 48 h.')).toBeNull();
-    expect(historial).toHaveBeenCalledWith(3);
-  });
-
-  it('cambiar de sección conserva el paciente y no vuelve a consultar el historial', async () => {
-    vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({ fecha: '2026-11-20', turnos: [turno()] });
-    const historial = vi
-      .spyOn(misTurnos, 'historial')
-      .mockResolvedValue(historialDe([{ estado: 'atendido', notas_medicas: 'Interna.', indicaciones_paciente: 'Reposo 48 h.' }]));
-    montar('/medico/agenda?fecha=2026-11-20&paciente=3');
-    await within(panel()).findByRole('heading', { name: 'Ana Paz' });
-
-    fireEvent.click(pestana('Notas médicas'));
-    expect(await within(panel()).findByText('Interna.')).toBeTruthy();
-    expect(within(panel()).queryByText('Reposo 48 h.')).toBeNull();
-
-    fireEvent.click(pestana('Indicaciones'));
-    expect(await within(panel()).findByText('Reposo 48 h.')).toBeTruthy();
-    expect(within(panel()).queryByText('Interna.')).toBeNull();
-    expect(within(panel()).getByRole('heading', { name: 'Ana Paz' })).toBeTruthy();
+    // Notas e indicaciones juntas, cada una con su título y su botón, sin pestañas
+    expect(within(panel()).getByText('Interna.')).toBeTruthy();
+    expect(within(panel()).getByText('Reposo 48 h.')).toBeTruthy();
+    expect(within(panel()).getByText('Notas médicas (privadas)')).toBeTruthy();
+    expect(within(panel()).getByText('Indicaciones para el paciente')).toBeTruthy();
+    expect(within(panel()).getAllByRole('button', { name: /^Notas del turno del/ })).toHaveLength(1);
+    expect(within(panel()).getAllByRole('button', { name: /^Indicaciones del turno del/ })).toHaveLength(1);
+    expect(screen.queryByRole('tablist')).toBeNull();
     expect(historial).toHaveBeenCalledTimes(1);
+    expect(historial).toHaveBeenCalledWith(3);
   });
 
   it('notas médicas: se guardan por su propia ruta y el panel se actualiza sin perder el paciente', async () => {
@@ -150,7 +124,7 @@ describe('Agenda del médico: pacientes del día y panel del paciente', () => {
     const historial = vi.spyOn(misTurnos, 'historial').mockResolvedValue(historialDe([{ estado: 'confirmado' }]));
     const notas = vi.spyOn(misTurnos, 'guardarNotas').mockResolvedValue({ id_turno: 7, notas_medicas: 'Presión normal.' });
     const indicaciones = vi.spyOn(misTurnos, 'guardarIndicaciones');
-    montar('/medico/agenda?fecha=2026-11-20&paciente=3&seccion=notas');
+    montar('/medico/agenda?fecha=2026-11-20&paciente=3');
 
     fireEvent.click(await screen.findByRole('button', { name: /^Notas del turno del/ }));
     const ventana = await screen.findByRole('dialog');
@@ -162,7 +136,6 @@ describe('Agenda del médico: pacientes del día y panel del paciente', () => {
     expect(notas).toHaveBeenCalledWith(7, 'Presión normal.');
     expect(indicaciones).not.toHaveBeenCalled();
     expect(historial).toHaveBeenCalledTimes(2);
-    expect(pestana('Notas médicas').getAttribute('aria-selected')).toBe('true');
     expect(within(panel()).getByRole('heading', { name: 'Ana Paz' })).toBeTruthy();
   });
 
@@ -176,10 +149,10 @@ describe('Agenda del médico: pacientes del día y panel del paciente', () => {
     );
     const notas = vi.spyOn(misTurnos, 'guardarNotas');
     const guardar = vi.spyOn(misTurnos, 'guardarIndicaciones').mockResolvedValue({ id_turno: 7, indicaciones_paciente: 'Control en 2 semanas.' });
-    montar('/medico/agenda?fecha=2026-11-20&paciente=3&seccion=indicaciones');
+    montar('/medico/agenda?fecha=2026-11-20&paciente=3');
 
     expect(await within(panel()).findByText('Ibuprofeno 400 mg.')).toBeTruthy();
-    expect(within(panel()).getByText(/El paciente lee estas indicaciones/)).toBeTruthy();
+    expect(within(panel()).getByText(/Las indicaciones las lee el\s+paciente en «Mis turnos»/)).toBeTruthy();
     // El turno pendiente no ofrece cargar indicaciones
     expect(within(panel()).getAllByRole('button', { name: /^Indicaciones del turno del/ })).toHaveLength(1);
     expect(within(panel()).getByText('Se cargan cuando el turno está En curso o Atendido.')).toBeTruthy();
@@ -244,7 +217,7 @@ describe('Agenda del médico: buscador entre todos sus pacientes', () => {
     expect(buscar).toHaveBeenCalledWith('27444555');
   });
 
-  it('al elegir un paciente que no está en la agenda del día abre su panel en las notas médicas', async () => {
+  it('al elegir un paciente que no está en la agenda del día abre su panel con sus notas', async () => {
     vi.spyOn(misTurnos, 'agendaMedico').mockResolvedValue({ fecha: '2026-11-20', turnos: [turno()] });
     vi.spyOn(misTurnos, 'buscarPacientes').mockResolvedValue({ pacientes: [encontrado()] });
     const historial = vi.spyOn(misTurnos, 'historial').mockResolvedValue({
@@ -257,7 +230,6 @@ describe('Agenda del médico: buscador entre todos sus pacientes', () => {
 
     expect(await within(panel()).findByText('Control de presión: normal.')).toBeTruthy();
     expect(within(panel()).getByRole('heading', { name: 'Laura Pérez' })).toBeTruthy();
-    expect(pestana('Notas médicas').getAttribute('aria-selected')).toBe('true');
     expect(historial).toHaveBeenCalledWith(12);
     // La búsqueda se limpia y la lista del día sigue igual
     expect((buscador() as HTMLInputElement).value).toBe('');
